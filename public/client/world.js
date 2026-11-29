@@ -646,13 +646,20 @@ export async function createWorld(canvas) {
         const mine = p.id === meId
         const usePred = mine && pred && snap.phase === 'play' && ['idle', 'walk', 'sprint'].includes(p.anim)
         if (usePred) {
+          const gap = Math.hypot(pred.x - me.x, pred.z - me.z)
+          if (gap > 0.45) {
+            const k = gap > 2 ? 3.2 : 7
+            pred.x = damp(pred.x, me.x, k, dt)
+            pred.z = damp(pred.z, me.z, k, dt)
+            pred.yaw = dampAngle(pred.yaw, me.yaw, k, dt)
+          }
           view.x = pred.x
           view.z = pred.z
           view.yaw = pred.yaw
         } else if (mine) {
-          view.x = p.x
-          view.z = p.z
-          view.yaw = p.yaw
+          view.x = damp(view.x, p.x, 8, dt)
+          view.z = damp(view.z, p.z, 8, dt)
+          view.yaw = dampAngle(view.yaw, p.yaw, 8, dt)
         } else if (snap.phase === 'countdown' || snap.phase === 'fulltime') {
           view.x = p.x
           view.z = p.z
@@ -788,9 +795,22 @@ export async function createWorld(canvas) {
       for (const p of next.players) {
         if (String(p.id) === meId) continue
         const prev = trails.get(p.id)
-        trails.set(p.id, prev
-          ? { ax: prev.bx, az: prev.bz, ay: prev.by, at: prev.bt, bx: p.x, bz: p.z, by: p.yaw, bt: nowT }
-          : { ax: p.x, az: p.z, ay: p.yaw, at: nowT, bx: p.x, bz: p.z, by: p.yaw, bt: nowT })
+        const jump = prev ? Math.hypot(p.x - prev.bx, p.z - prev.bz) : 0
+        const correcting = prev && prev.bt > nowT && jump < 0.8
+        trails.set(p.id, !prev
+          ? { ax: p.x, az: p.z, ay: p.yaw, at: nowT, bx: p.x, bz: p.z, by: p.yaw, bt: nowT }
+          : correcting
+            ? { ax: prev.ax, az: prev.az, ay: prev.ay, at: prev.at, bx: p.x, bz: p.z, by: p.yaw, bt: prev.bt }
+            : {
+              ax: prev.bx,
+              az: prev.bz,
+              ay: prev.by,
+              at: jump > 0.8 ? nowT : prev.bt,
+              bx: p.x,
+              bz: p.z,
+              by: p.yaw,
+              bt: nowT + (jump > 0.8 ? 380 : 0),
+            })
       }
       if (next.ball) {
         const released = prevBall && prevBall.owner && !next.ball.owner
@@ -831,7 +851,7 @@ export async function createWorld(canvas) {
       }
       if (input) pred.cmd = input
       const err = Math.hypot(pred.x - me.x, pred.z - me.z)
-      if (err > 0.6 || !['idle', 'walk', 'sprint'].includes(me.anim)) {
+      if (err > 6) {
         pred.x = me.x
         pred.z = me.z
         pred.yaw = me.yaw
