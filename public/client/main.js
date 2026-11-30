@@ -2106,12 +2106,62 @@ function lockPowerKick() {
   flushInput()
 }
 
+let charge = null
+function hasOwnBall() {
+  return state.snap?.ball?.owner === String(state.me?.id)
+}
+function paintCharge() {
+  const el = document.getElementById('power')
+  if (!el) return
+  if (!charge) { el.classList.add('hidden'); return }
+  el.classList.remove('hidden')
+  const fill = document.getElementById('power-fill')
+  if (fill) fill.style.width = `${Math.round(charge.power * 100)}%`
+}
+function startCharge(y) {
+  if (!hasOwnBall()) return false
+  charge = { y, t: performance.now(), power: 1, moved: 0 }
+  paintCharge()
+  return true
+}
+function dragCharge(y) {
+  if (!charge) return
+  const down = y - charge.y
+  charge.moved = Math.max(charge.moved, down)
+  charge.power = Math.max(0, Math.min(1, 1 - Math.max(0, down) / 140))
+  paintCharge()
+}
+function fireCharge() {
+  if (!charge) return
+  const quick = performance.now() - charge.t < 180 && charge.moved < 16
+  input.power = quick ? 1 : charge.power
+  input.kick += 1
+  playKick()
+  charge = null
+  paintCharge()
+  flushInput()
+}
+function readPad() {
+  const pads = navigator.getGamepads?.() || []
+  let x = 0
+  let y = 0
+  for (const pad of pads) {
+    if (!pad) continue
+    x = pad.axes?.[0] || 0
+    y = pad.axes?.[1] || 0
+    break
+  }
+  const mag = Math.hypot(x, y)
+  if (mag <= 0.15) return { x: 0, y: 0 }
+  const strength = Math.min(1, (mag - 0.15) / 0.85)
+  return { x: (x / mag) * strength, y: (y / mag) * strength }
+}
+
 function paintPower() {
   const el = document.getElementById('power')
   if (!el) return
-  const on = goalieCharging()
-  el.classList.toggle('hidden', !on)
-  if (!on) return
+  if (charge) { paintCharge(); return }
+  el.classList.add('hidden')
   const power = livePower()
   const fill = document.getElementById('power-fill')
   if (fill) fill.style.width = `${Math.round(power * 100)}%`
@@ -2175,9 +2225,10 @@ function buildPad() {
           input.emote += 1
           input.emoteName = id
           if (id === 'quack') playQuack()
+        } else if (id === 'kick') {
+          startCharge(e.clientY)
         } else {
           input[id] += 1
-          if (id === 'kick') playKick()
         }
         flushInput()
       })
@@ -2197,6 +2248,10 @@ function currentStick() {
   if (joy.active) {
     forward += -joy.y
     strafe += joy.x
+  } else {
+    const pad = readPad()
+    forward += -pad.y
+    strafe += pad.x
   }
   const move = cameraMove(yaw, forward, strafe)
   const spot = state.screen === 'match' && world ? world.crosshairPoint() : null
@@ -2215,7 +2270,7 @@ function currentStick() {
     emote: input.emoteName,
     emoteId: input.emote,
     sens: readSens(),
-    ...(input.power == null ? {} : { power: input.power }),
+    ...(charge ? { power: charge.power } : input.power == null ? {} : { power: input.power }),
   }
 }
 
@@ -2392,7 +2447,7 @@ function setupInput() {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
     if (e.code === 'Enter' && goalieCharging()) { e.preventDefault(); lockPowerKick() }
     if ((e.code === 'KeyK' || e.code === 'Space') && goalieCharging()) lockPowerKick()
-    else if (e.code === 'KeyK' || e.code === 'Space') { input.kick += 1; playKick() }
+    else if ((e.code === 'KeyK' || e.code === 'Space') && !startCharge(0)) { input.kick += 1; playKick() }
     if (e.code === 'KeyJ') input.pass += 1
     if (e.code === 'KeyC' || e.code === 'KeyE') input.slide += 1
     if (e.code === 'KeyP') input.spin += 1
@@ -2411,6 +2466,7 @@ function setupInput() {
     keys.delete(e.code)
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
     if (e.code === 'KeyR') world?.setBehind(false)
+    if (e.code === 'KeyK' || e.code === 'Space') fireCharge()
     flushInput()
   })
   const stick = document.getElementById('stick')
@@ -2521,8 +2577,8 @@ function setupInput() {
     if (e.target.closest && e.target.closest('button, input, #quick-chat, #help')) return
     const has = state.snap?.ball?.owner === String(state.me?.id)
     if (e.button === 0) {
-      if (has) { input.kick += 1; playKick() } else input.slide += 1
-      flushInput()
+      if (has) startCharge(e.clientY)
+      else { input.slide += 1; flushInput() }
     } else if (e.button === 2) {
       if (has) input.spin += 1
       else input.spinHold = true
@@ -2530,10 +2586,17 @@ function setupInput() {
     }
   })
   window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) fireCharge()
     if (e.button !== 2 || !input.spinHold) return
     input.spinHold = false
     flushInput()
   })
+  window.addEventListener('mousemove', (e) => { if (charge) dragCharge(e.clientY) })
+  window.addEventListener('pointermove', (e) => { if (charge && e.pointerType !== 'mouse') dragCharge(e.clientY) })
+  window.addEventListener('pointerup', (e) => { if (charge && e.pointerType !== 'mouse') fireCharge() })
+  window.addEventListener('pointercancel', () => { if (charge) fireCharge() })
+  window.addEventListener('blur', hideStick)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hideStick() })
   const fitViewport = () => {
     const view = window.visualViewport
     if (!view || state.screen !== 'match') {

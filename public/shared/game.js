@@ -1,7 +1,7 @@
 // Shared match rules. The server is authoritative; the client uses the same
 // movement numbers so a local duck doesn't lag behind a tap.
 
-export const CELEBRATION_SECONDS = 5
+export const CELEBRATION_SECONDS = 8
 export const COUNTDOWN_SECONDS = 1.25
 export const STAMINA_MAX = 100
 export const STAMINA_DRAIN = 36
@@ -15,8 +15,8 @@ export const PLAYER_R = 0.11
 export const PICKUP_R = 0.32
 export const DRIBBLE = 0.18
 export const SPIN_GRACE = 0.28
-export const GOAL_W = 0.63
-export const GOAL_H = 0.39
+export const GOAL_W = 0.71
+export const GOAL_H = 0.44
 export const SPIN_TIME = 0.42
 export const SPIN_COOLDOWN = 2.6
 export const SLIDE_TIME = 0.36
@@ -474,8 +474,14 @@ function handleButtons(match, p) {
     const aimed = Number.isFinite(p.cmd.aim) || (Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ))
     if (Number.isFinite(p.cmd.aim)) p.yaw = p.cmd.aim
     else nudgeTowardGoal(match, p)
-    let speed = KICK_SPEED
+    const pow = Number.isFinite(p.cmd.power) ? clamp(p.cmd.power, 0, 1) : 1
+    const speed = PASS_SPEED + (KICK_SPEED - PASS_SPEED) * pow
     let lift = KICK_LIFT
+    if (aimed && Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)) {
+      const dist = Math.hypot(p.cmd.aimX - match.ball.x, p.cmd.aimZ - match.ball.z)
+      const t = Math.max(0.22, Math.min(1.35, dist / Math.max(2.4, speed)))
+      lift = Math.max(0.25, Math.min(4.2, (0.1 - (BALL_R + 0.02) + 0.5 * 9.8 * t * t) / t))
+    }
     releaseBall(match, p, speed, lift, false, aimed)
   } else if (p.pressed.pass && hasBall(match, p) && p.spinning <= 0) {
     const mate = aimAtTeammate(match, p)

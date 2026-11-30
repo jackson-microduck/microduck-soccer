@@ -421,7 +421,8 @@ function phoneScreen() {
 }
 
 function pixelCap(low) {
-  return low || phoneScreen() ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+  const dpr = window.devicePixelRatio || 1
+  return Math.min(dpr, low || phoneScreen() ? 1.5 : 2)
 }
 
 function makeRenderer(canvas, low) {
@@ -453,7 +454,7 @@ function retint(root, low) {
       : new THREE.MeshStandardMaterial({
         color: prev.color.clone(),
         map: prev.map,
-        roughness: 0.58,
+        roughness: 0.46,
         metalness: 0.06,
         transparent: prev.transparent,
         opacity: prev.opacity,
@@ -469,9 +470,20 @@ export async function createWorld(canvas) {
   scene.background = new THREE.Color('#d7ecff')
   scene.fog = new THREE.Fog('#d7ecff', 8, 18)
   const camera = new THREE.PerspectiveCamera(52, 1, 0.05, 40)
-  scene.add(new THREE.HemisphereLight('#fff6ea', '#d7b48a', 1.15))
-  const sun = new THREE.DirectionalLight('#fff', 1.25)
-  sun.position.set(3, 6, 2)
+  scene.add(new THREE.HemisphereLight('#fff8ee', '#c9a27a', 1.25))
+  const sun = new THREE.DirectionalLight('#fffaf2', 1.45)
+  sun.position.set(4, 8, 3)
+  if (!phoneScreen()) {
+    sun.castShadow = true
+    sun.shadow.mapSize.set(512, 512)
+    sun.shadow.camera.near = 0.4
+    sun.shadow.camera.far = 24
+    sun.shadow.camera.left = -8
+    sun.shadow.camera.right = 8
+    sun.shadow.camera.top = 8
+    sun.shadow.camera.bottom = -8
+    renderer.shadowMap.enabled = true
+  }
   scene.add(sun)
   const { geoms, kin } = await loadRig()
   let field = null
@@ -503,6 +515,30 @@ export async function createWorld(canvas) {
   let driveFollow = () => false
   let namer = (_id, name) => name
   const trails = new Map()
+  const history = new Map()
+  function remember(id, x, z, yaw, t) {
+    const buf = history.get(id) || []
+    const last = buf[buf.length - 1]
+    if (last && t + 40 < last.t) return
+    buf.push({ t, x, z, yaw })
+    if (buf.length > 8) buf.shift()
+    history.set(id, buf)
+  }
+  function poseAt(id, time) {
+    const buf = history.get(id)
+    if (!buf?.length) return null
+    if (time <= buf[0].t) return buf[0]
+    const last = buf[buf.length - 1]
+    if (time >= last.t) return last
+    let i = 1
+    while (i < buf.length && buf[i].t < time) i += 1
+    const a = buf[i - 1]
+    const b = buf[i]
+    const u = (time - a.t) / Math.max(1, b.t - a.t)
+    let dy = ((b.yaw - a.yaw + Math.PI) % (Math.PI * 2)) - Math.PI
+    if (dy < -Math.PI) dy += Math.PI * 2
+    return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, yaw: a.yaw + dy * u }
+  }
   let ballTrail = null
   let dragging = false
   let lastX = 0
@@ -665,6 +701,16 @@ export async function createWorld(canvas) {
           view.z = p.z
           view.yaw = p.yaw
         } else {
+          const posed = poseAt(p.id, now - 100)
+          if (posed && document.visibilityState !== 'hidden') {
+            view.x = posed.x
+            view.z = posed.z
+            view.yaw = posed.yaw
+            duck.root.position.set(view.x, 0, view.z)
+            duck.apply(p.anim || 'idle', p.animT || demoT, view.yaw)
+            if (duck.blades) duck.blades.visible = p.anim === 'spin' && snap.ball.owner !== p.id
+            continue
+          }
           const tr = trails.get(p.id)
           if (tr && tr.bt > tr.at) {
             const u = Math.min(1, Math.max(0, (now - 50 - tr.at) / (tr.bt - tr.at)))
@@ -720,8 +766,8 @@ export async function createWorld(canvas) {
         const driving = driveFollow()
         if (!lookDrag && driving) camYaw = dampAngle(camYaw, face, 5, dt)
       }
-      aimYaw = camYaw
       const yaw = lookBehind ? camYaw + Math.PI : camYaw
+      aimYaw = yaw
       const dist = firstPerson ? 0.02 : 1.35
       const eye = firstPerson ? 0.34 : 0.78
       const focus = follow || { x: snap.ball.x, z: snap.ball.z }
@@ -733,6 +779,7 @@ export async function createWorld(canvas) {
         camera.position.x = Math.max(-hw, Math.min(hw, camera.position.x))
         camera.position.z = Math.max(-hl, Math.min(hl, camera.position.z))
         camera.position.y = Math.max(0.22, Math.min(1.25, camera.position.y))
+        camera.lookAt(focus.x + Math.sin(yaw) * 1.2, firstPerson ? 0.3 : 0.14, focus.z + Math.cos(yaw) * 1.2)
       }
     }
     for (let i = sparks.length - 1; i >= 0; i--) {
@@ -794,6 +841,7 @@ export async function createWorld(canvas) {
       const nowT = performance.now()
       for (const p of next.players) {
         if (String(p.id) === meId) continue
+        remember(p.id, p.x, p.z, p.yaw, nowT)
         const prev = trails.get(p.id)
         const jump = prev ? Math.hypot(p.x - prev.bx, p.z - prev.bz) : 0
         const correcting = prev && prev.bt > nowT && jump < 0.8

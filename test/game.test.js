@@ -105,11 +105,11 @@ test('celebration lasts 5 seconds and the other team waits', () => {
   const z = bea.z
   bea.cmd.mz = -1
   let elapsed = 0
-  while (match.phase === 'celebrate' && elapsed < 6) {
+  while (match.phase === 'celebrate' && elapsed < 9) {
     step(match, 1 / 30)
     elapsed += 1 / 30
   }
-  assert.ok(elapsed > 4.5 && elapsed < 5.4)
+  assert.ok(elapsed > 7.5 && elapsed < 8.4)
   assert.equal(match.phase, 'countdown')
   assert.ok(Math.abs(bea.z - z) < 0.08)
   const ax = ada.x
@@ -381,8 +381,8 @@ test('rating rewards goals and assists, and teams get balanced by rank', () => {
 })
 
 test('goals are 1.5x and a walk-in still scores', () => {
-  assert.equal(GOAL_W, 0.63)
-  assert.equal(GOAL_H, 0.39)
+  assert.equal(GOAL_W, 0.71)
+  assert.equal(GOAL_H, 0.44)
   const match = duel()
   match.phase = 'play'
   const ada = match.players[0]
