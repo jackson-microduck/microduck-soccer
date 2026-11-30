@@ -528,6 +528,7 @@ function homeCard() {
     button('Play vs bots', 'primary big', () => { state.screen = 'lobby'; state.error = ''; render() }),
     button('Club', 'ghost', () => { state.screen = 'club'; state.askedClub = 0; render() }),
     button('Friends', 'ghost', () => { state.screen = 'friends'; loadFriends(); render() }),
+    button('Players', 'ghost', openPlayers),
     button('Ranks', 'ghost', () => { state.screen = 'ranks'; loadRanks(); render() }),
     button('Report', 'ghost', () => { state.screen = 'report'; loadReportNames(); render() }),
     button('Account', 'ghost', () => { state.screen = 'settings'; render() }),
@@ -667,6 +668,62 @@ async function loadStaffNotes() {
     const data = await api('/api/feedback/mine')
     if (data.replies?.length) showStaffNote(data.replies[0].text)
   } catch { /* notes can wait */ }
+}
+
+let playersTimer = null
+function closePlayers() {
+  clearInterval(playersTimer)
+  playersTimer = null
+  document.getElementById('players-panel')?.remove()
+}
+async function paintPlayers() {
+  const list = document.querySelector('#players-panel .players-list')
+  if (!list || !state.me) return
+  try {
+    const data = await api('/api/players/all')
+    if (!document.getElementById('players-panel')) return
+    const players = data.players || []
+    list.replaceChildren()
+    if (!players.length) {
+      list.append(p('No players yet.', 'muted'))
+      return
+    }
+    for (const player of players) {
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'person'
+      const text = document.createElement('div')
+      text.className = 'grow'
+      const name = document.createElement('b')
+      name.append(onlineDot(player.online), document.createTextNode(player.username))
+      const meta = document.createElement('div')
+      meta.className = 'muted'
+      const status = document.createElement('span')
+      status.className = player.online ? 'status on' : 'status off'
+      status.textContent = player.online ? 'Online' : 'Offline'
+      meta.append(status, document.createTextNode(` · ${player.rank} · ${player.goals} goals`))
+      text.append(name, meta)
+      row.append(text)
+      row.addEventListener('click', () => openPlayer(player))
+      list.append(row)
+    }
+  } catch (err) {
+    if (document.getElementById('players-panel')) list.replaceChildren(p(err.message, 'muted'))
+  }
+}
+function openPlayers() {
+  closePlayers()
+  const pop = document.createElement('div')
+  pop.id = 'players-panel'
+  const head = document.createElement('div')
+  head.className = 'players-head'
+  head.append(h('h3', 'Players'), button('Close', 'ghost', closePlayers))
+  const list = document.createElement('div')
+  list.className = 'players-list'
+  pop.append(head, list)
+  document.body.append(pop)
+  paintPlayers()
+  playersTimer = setInterval(paintPlayers, 3000)
 }
 
 function openPlayer(player) {

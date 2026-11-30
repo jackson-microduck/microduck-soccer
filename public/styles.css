@@ -381,6 +381,25 @@ body.phone #view-lock, body.phone #snap-cam { left: calc(env(safe-area-inset-lef
   margin-right: 6px;
 }
 .dot.on { background: #1f9d62; }
+#players-panel {
+  position: fixed;
+  z-index: 45;
+  left: 50%;
+  top: 8vh;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - 24px));
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  background: #fffdfb;
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: var(--shadow);
+}
+#players-panel .players-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#players-panel .players-list { overflow: auto; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#players-panel .status.on { color: #1f9d62; font-weight: 700; }
+#players-panel .status.off { color: #8b95a3; }
 #player-menu {
   position: fixed;
   z-index: 50;
@@ -650,6 +669,14 @@ body:not(.phone) #pad {
   #power { top: calc(max(8px, env(safe-area-inset-top)) + 72px); }
   #pad { bottom: max(8px, env(safe-area-inset-bottom)); }
   #pad button { height: 48px; background: #fff; border: 2px solid #ffd0b8; }
+  #players-panel {
+    left: 8px;
+    right: 8px;
+    top: max(8px, env(safe-area-inset-top));
+    width: auto;
+    transform: none;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
+  }
   #party-pop, #player-menu {
     left: 8px;
     right: 8px;

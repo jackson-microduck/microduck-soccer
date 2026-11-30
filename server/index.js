@@ -40,6 +40,7 @@ import {
   setActiveClub,
   setNotificationStatus,
 } from './db.js'
+import { rankFor } from '../public/shared/game.js'
 import { createHub } from './hub.js'
 import { openPostgres } from './pg.js'
 
@@ -248,6 +249,21 @@ export async function start(opts = {}) {
       player.friend = friendOf(player.id)
     }
     res.json(data)
+  }))
+
+  app.get('/api/players/all', route(async (req, res) => {
+    const user = await requireUser(req, res)
+    if (!user) return
+    const rows = await db.prepare('SELECT id, username, goals FROM users WHERE COALESCE(is_bot, 0) = 0').all()
+    const players = rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      goals: row.goals || 0,
+      rank: rankFor(row.goals),
+      online: hub.online.has(row.id),
+    }))
+    players.sort((a, b) => Number(b.online) - Number(a.online) || a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }))
+    res.json({ players })
   }))
 
   app.get('/api/players/:username', route(async (req, res) => {
