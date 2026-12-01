@@ -487,29 +487,34 @@ function handleButtons(match, p) {
     else nudgeTowardGoal(match, p)
     const pow = Number.isFinite(p.cmd.power) ? clamp(p.cmd.power, 0, 1) : 1
     const speed = PASS_SPEED + (KICK_SPEED - PASS_SPEED) * pow
-    const lift = shotLift(match, p, speed, aimed)
-    releaseBall(match, p, speed, lift, false, aimed)
+    const shot = shotPlan(match, p, speed, aimed)
+    releaseBall(match, p, shot.speed, shot.lift, false, aimed)
   } else if (p.pressed.pass && hasBall(match, p) && p.spinning <= 0) {
     const aimed = Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)
     const mate = aimed ? null : aimAtTeammate(match, p)
     if (mate) p.yaw = Math.atan2(mate.x - p.x, mate.z - p.z)
-    const lift = aimed ? shotLift(match, p, PASS_SPEED, true) : PASS_LIFT
-    releaseBall(match, p, PASS_SPEED, lift, true, aimed)
+    const shot = aimed ? shotPlan(match, p, PASS_SPEED, true) : { speed: PASS_SPEED, lift: PASS_LIFT }
+    releaseBall(match, p, shot.speed, shot.lift, true, aimed)
   }
 }
 
-function shotLift(match, p, speed, aimed) {
-  if (!aimed || !Number.isFinite(p.cmd.aimX) || !Number.isFinite(p.cmd.aimZ)) return KICK_LIFT
+function shotPlan(match, p, speed, aimed) {
+  if (!aimed || !Number.isFinite(p.cmd.aimX) || !Number.isFinite(p.cmd.aimZ)) return { speed, lift: KICK_LIFT }
   const dist = Math.hypot(p.cmd.aimX - match.ball.x, p.cmd.aimZ - match.ball.z)
   const y0 = BALL_R + 0.02
-  const y1 = 0.09
-  let t = Math.max(0.12, dist / Math.max(2.2, speed))
-  let lift = (y1 - y0 + 0.5 * 9.8 * t * t) / t
-  if (y0 + (lift * lift) / (2 * 9.8) > 1.05) {
-    t = Math.min(t, 0.82)
-    lift = (y1 - y0 + 0.5 * 9.8 * t * t) / t
+  const y1 = 0.2
+  const g = 9.8
+  let v = Math.max(2.2, speed)
+  let t = Math.max(0.12, dist / v)
+  let lift = (y1 - y0 + 0.5 * g * t * t) / t
+  let guard = 0
+  while (y0 + (lift * lift) / (2 * g) > 2.4 && v < 24 && guard < 8) {
+    v = Math.min(24, v * 1.25)
+    t = Math.max(0.12, dist / v)
+    lift = (y1 - y0 + 0.5 * g * t * t) / t
+    guard += 1
   }
-  return Math.max(0.15, lift)
+  return { speed: v, lift: Math.max(0.15, lift) }
 }
 
 export function integrateMover(p, dt, match) {
@@ -697,8 +702,8 @@ function integrateBall(match, dt) {
     ball.x = -hx
     ball.vx = Math.abs(ball.vx) * 0.45
   }
-  if (ball.y > 1.15) {
-    ball.y = 1.15
+  if (ball.y > 2.8) {
+    ball.y = 2.8
     ball.vy = -Math.abs(ball.vy) * 0.35
   }
   return prevZ

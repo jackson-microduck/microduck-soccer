@@ -545,13 +545,16 @@ function homeCard() {
     }))
   }
   if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play vs bots. The ball sticks to your feet. Slide to take it.'))
-  hero.append(p('Play a match against computer ducks, or open a room for your friends and club. The ball sticks when you take it. Slide to steal it. Spin to slip a tackle.'))
+  hero.append(p('Match setup is for friends, clubs, and longer games.'))
   const slot = document.createElement('div')
   slot.id = 'hero-slot'
   const actions = document.createElement('div')
   actions.className = 'actions home-actions'
   actions.append(
-    button('Play vs bots', 'primary big', () => { state.screen = 'lobby'; state.error = ''; render() }),
+    button('Play vs bots', 'primary big', () => {
+      send({ t: 'bots', mode: '1v1', minutes: 3, difficulty: 'medium', goalies: false })
+    }),
+    button('Match setup', 'ghost', () => { state.screen = 'lobby'; state.error = ''; render() }),
     button('Club', 'ghost', () => { state.screen = 'club'; state.askedClub = 0; render() }),
     button('Friends', 'ghost', () => { state.screen = 'friends'; loadFriends(); render() }),
     button('Players', 'ghost', openPlayers),
@@ -980,7 +983,6 @@ function partyCard() {
   for (const friend of friends) {
     if (party?.members?.some((member) => member.id === friend.id)) continue
     box.append(button(`Invite ${shown(friend.id, friend.username)}`, 'ghost', () => {
-      send({ t: 'party-create' })
       send({ t: 'party-invite', id: friend.id })
       toast(`Invited ${friend.username}`)
     }))
@@ -992,7 +994,7 @@ function joinCard() {
   const box = card()
   box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Join a room'))
-  box.append(p('Enter the room code from a friend.'))
+  box.append(p('The host taps their room code to copy it, then sends it to you.'))
   const code = document.createElement('input')
   code.maxLength = 6
   code.placeholder = 'Room code'
@@ -1885,7 +1887,7 @@ function lobbyCard() {
   practiceInput.addEventListener('change', () => { state.practice = practiceInput.checked })
   practice.append(practiceInput, document.createTextNode('Fill empty spots with practice ducks. The result still counts.'))
   const sensLabel = document.createElement('label')
-  sensLabel.textContent = `Sensitivity ${readSens().toFixed(2)} · saved on this device`
+  sensLabel.textContent = `Look speed ${readSens().toFixed(2)} · higher turns faster`
   const sens = document.createElement('input')
   sens.type = 'range'
   sens.min = '0.4'
@@ -1894,7 +1896,7 @@ function lobbyCard() {
   sens.value = String(readSens())
   sens.addEventListener('input', () => {
     localStorage.setItem('md-sensitivity', sens.value)
-    sensLabel.textContent = `Sensitivity ${readSens().toFixed(2)} · saved on this device`
+    sensLabel.textContent = `Look speed ${readSens().toFixed(2)} · higher turns faster`
   })
   const err = p(state.error, 'error')
   const actions = document.createElement('div')
@@ -1943,9 +1945,18 @@ function roomCard(box) {
       toast('Invite sent')
     }))
   }
-  const code = document.createElement('div')
-  code.className = 'muted'
-  code.textContent = `Room code ${room.code}`
+  const code = document.createElement('button')
+  code.type = 'button'
+  code.className = 'ghost'
+  code.textContent = `Room code ${room.code} · tap to copy`
+  code.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(room.code)
+      toast('Code copied')
+    } catch {
+      toast(room.code)
+    }
+  })
   const clubRoom = !!(room.clubId || room.versus)
   box.append(code, p(
     room.versus
@@ -2100,7 +2111,9 @@ function resultsCard() {
     row.append(info)
     list.append(row)
   }
-  box.append(list, button('Back home', 'primary', () => { state.screen = 'home'; render() }))
+  box.append(list, button('Play vs bots', 'primary', () => {
+    send({ t: 'bots', mode: '1v1', minutes: 3, difficulty: result.difficulty || 'medium', goalies: false })
+  }), button('Back home', 'ghost', () => { state.screen = 'home'; render() }))
   return box
 }
 
@@ -2813,6 +2826,7 @@ function setupInput() {
   behind.addEventListener('pointerleave', behindOff)
   document.getElementById('help-btn').addEventListener('click', () => openHelp(null))
   document.getElementById('leave-btn').addEventListener('click', () => {
+    if (!confirm('Leave this match?')) return
     send({ t: 'leave' })
     hideMatch()
     state.matchId = null
