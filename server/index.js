@@ -796,7 +796,8 @@ export async function start(opts = {}) {
   app.post('/api/admin/unlock', route(async (req, res) => {
     const expected = process.env.ADMIN_CODE || ''
     const code = String(req.body?.code || '')
-    if (!expected || code !== expected) return res.status(403).json({ error: 'No.' })
+    if (!expected) return res.status(403).json({ error: 'Admin code is not configured.' })
+    if (code !== expected) return res.status(403).json({ error: 'That code is not right.' })
     const token = randomToken()
     adminSessions.add(token)
     const secure = req.secure || req.headers['x-forwarded-proto'] === 'https'

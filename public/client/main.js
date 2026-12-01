@@ -91,6 +91,8 @@ function toast(text) {
   state.toast = text
   const node = document.createElement('div')
   node.className = 'toast'
+  node.setAttribute('role', 'status')
+  node.setAttribute('aria-live', 'polite')
   node.textContent = text
   document.body.append(node)
   setTimeout(() => node.remove(), 2200)
@@ -525,8 +527,11 @@ function colorRow() {
   for (const color of COLORS) {
     const b = document.createElement('button')
     b.type = 'button'
+    const colorName = { '#ff6a1a': 'orange', '#2f8cff': 'blue', '#7bd15c': 'green', '#c084fc': 'purple', '#ffb000': 'gold', '#1c2430': 'ink' }[color] || 'color'
     b.className = `swatch${color === state.color ? ' on' : ''}`
     b.style.background = color
+    b.setAttribute('aria-label', `Duck color ${colorName}`)
+    b.setAttribute('aria-pressed', color === state.color ? 'true' : 'false')
     b.addEventListener('click', () => { state.color = color; render() })
     row.append(b)
   }
@@ -651,6 +656,7 @@ async function openDm(player) {
   const input = document.createElement('input')
   input.maxLength = 200
   input.placeholder = 'Message'
+  input.setAttribute('aria-label', 'Message')
   const sendDm = async () => {
     const text = input.value.trim()
     if (!text) return
@@ -954,7 +960,7 @@ function partyCard() {
       row.className = 'member'
       const name = document.createElement('b')
       const crown = Number(member.id) === Number(party.leaderId) ? '♛ ' : ''
-      name.append(onlineDot(member.online), document.createTextNode(`${crown}${shown(member.id, member.name)}`))
+      name.append(onlineDot(member.online), document.createTextNode(`${crown}${shown(member.id, member.name)} · ${member.online ? 'Online' : 'Offline'}`))
       row.append(name)
       if (leader && Number(member.id) !== Number(state.me.id)) {
         row.append(
@@ -999,6 +1005,7 @@ function joinCard() {
   const code = document.createElement('input')
   code.maxLength = 6
   code.placeholder = 'Room code'
+  code.setAttribute('aria-label', 'Room code')
   box.append(code, button('Join', 'primary', () => {
     const value = code.value.trim().toUpperCase()
     if (!value) return
@@ -1575,6 +1582,7 @@ function friendsCard() {
   const search = document.createElement('input')
   search.type = 'search'
   search.placeholder = 'Search players'
+  search.setAttribute('aria-label', 'Search players')
   suggestFriends(search)
   search.value = state.friends?.q || ''
   search.addEventListener('input', () => {
@@ -2920,7 +2928,8 @@ function showAdmin() {
       const rows = data.recordings || []
       if (!rows.length) list.append(p('No recordings.', 'muted'))
       rows.forEach((row, i) => {
-        list.append(button(`${i + 1}. ${row.usernames} · ${row.score_home}-${row.score_away} · ${row.mode}`, 'ghost', () => openRec(row.id)))
+        const when = row.played_at ? new Date(row.played_at).toLocaleString() : ''
+        list.append(button(`${i + 1}. ${row.usernames} · ${row.score_home}-${row.score_away} · ${row.mode} · ${when}`, 'ghost', () => openRec(row.id)))
       })
     } catch (err) { toast(err.message) }
   }

@@ -1,6 +1,6 @@
 :root {
   --ink: #1d2430;
-  --muted: #667084;
+  --muted: #3e4754;
   --orange: #ff5c1c;
   --orange-deep: #e44500;
   --blue: #2f8cff;
@@ -76,7 +76,11 @@ img { display: block; max-width: 100%; }
   font-weight: 800;
 }
 .pill { background: #fff; border-color: var(--line); }
-.ghost { background: #fff; border-color: var(--line); }
+.ghost { background: #fff; border-color: #8d7b6b; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid #e44500;
+  outline-offset: 2px;
+}
 .primary { background: var(--orange); color: white; border: 0; box-shadow: 0 8px 0 var(--orange-deep); }
 .primary:active { transform: translateY(2px); box-shadow: 0 6px 0 var(--orange-deep); }
 .danger { background: #fff; border-color: #ffc7b4; color: var(--orange-deep); }
@@ -571,7 +575,7 @@ body.playing.phone.portrait #orient { display: flex; }
   background: rgba(29, 36, 48, 0.82);
 }
 #quick-chat.open { display: grid; }
-#match-log { color: white; font-size: 12px; font-weight: 800; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+#match-log { color: white; font-size: 16px; font-weight: 800; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .quick-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .quick-row button { padding: 4px 8px; border-radius: 999px; border: 0; font-weight: 800; background: rgba(255,253,251,.92); }
 .chat-log { max-height: 140px; overflow: auto; display: grid; gap: 4px; font-size: 14px; }
@@ -701,7 +705,7 @@ body:not(.phone) #pad {
     width: min(220px, calc(100vw - 108px));
     top: max(4px, env(safe-area-inset-top));
   }
-  .nums { font-size: 0.78rem; }
+  .nums { font-size: 1rem; }
   .scorebug img { display: none; }
   #power { top: calc(max(8px, env(safe-area-inset-top)) + 72px); }
   #pad { bottom: max(8px, env(safe-area-inset-bottom)); }
