@@ -2832,12 +2832,8 @@ function setupInput() {
   document.getElementById('orient-x')?.addEventListener('click', () => {
     document.getElementById('orient')?.classList.add('hidden')
   })
-  document.getElementById('view-lock').addEventListener('click', () => {
-    state.firstPerson = !state.firstPerson
-    localStorage.setItem('md-view', state.firstPerson ? '1' : '0')
-    world?.setFirstPerson(state.firstPerson)
-    document.getElementById('view-lock').textContent = state.firstPerson ? '1st' : '3rd'
-  })
+  state.firstPerson = false
+  world?.setFirstPerson(false)
   document.getElementById('snap-cam').addEventListener('click', () => {
     look.held = false
     look.drag = false
@@ -3028,10 +3024,8 @@ async function boot() {
     world.setInputSource(() => currentStick())
     world.setDriveFollow(() => state.scheme === 'phone' && joy.active && !look.drag && !look.held)
     world.setNamer((id, name) => shown(id, name))
-    state.firstPerson = localStorage.getItem('md-view') === '1'
-    world.setFirstPerson(state.firstPerson)
-    const lock = document.getElementById('view-lock')
-    if (lock) lock.textContent = state.firstPerson ? '1st' : '3rd'
+    state.firstPerson = false
+    world.setFirstPerson(false)
   } catch (err) {
     console.error(err)
   }
