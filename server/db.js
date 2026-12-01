@@ -145,6 +145,17 @@ CREATE TABLE IF NOT EXISTS direct_messages (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS match_recordings (
+  id INTEGER PRIMARY KEY,
+  match_key TEXT,
+  mode TEXT,
+  played_at TEXT NOT NULL,
+  usernames TEXT NOT NULL,
+  user_ids TEXT NOT NULL,
+  score_home INTEGER NOT NULL DEFAULT 0,
+  score_away INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL
+);
 `
 
 function sqlParam(value, index) {

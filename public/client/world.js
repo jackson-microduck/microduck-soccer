@@ -124,7 +124,7 @@ function pose(anim, t) {
   } else if (anim === 'spin') {
     a.head_roll = Math.sin(t * 30) * 0.2
     a.neck_pitch = -0.15
-    body.extraYaw = 0
+    body.extraYaw = t * 14
   } else if (anim === 'quack') {
     a.head_pitch = 0.15 + Math.abs(Math.sin(t * 16)) * 0.55
     a.head_yaw = Math.sin(t * 8) * 0.35

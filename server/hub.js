@@ -1,3 +1,4 @@
+import zlib from 'node:zlib'
 import {
   MODES,
   balanceTeams,
@@ -13,11 +14,28 @@ import { createNotification, creditSharedClub, getUserById, getUserByName, membe
 import { BOT_DIFFICULTIES, botRoster, driveBots } from './bots.js'
 import { cleanChat, cleanUsername, randomCode } from './auth.js'
 
+function sameId(a, b) {
+  const na = Number(a)
+  const nb = Number(b)
+  return Number.isFinite(na) && na === nb
+}
+
 const TICK = 1 / 60
 
 export function createHub(db) {
   const online = new Map()
+  const roomGrace = new Map()
+  const roomTimer = new Map()
   const rooms = new Map()
+  function connOf(id) {
+    const n = Number(id)
+    return Number.isFinite(n) ? online.get(n) : undefined
+  }
+  function presence(id) {
+    const conn = connOf(id)
+    const live = conn?.matchId ? matches.get(conn.matchId) : null
+    return { online: !!conn, inMatch: !!(live && !live.done && !live.match?.over) }
+  }
   const queues = new Map()
   const matches = new Map()
   const parties = new Map()
@@ -26,9 +44,10 @@ export function createHub(db) {
     return {
       t: 'party',
       id: party.id,
+      leaderId: party.leaderId || null,
       clubId: party.clubId || null,
       members: [...party.members].map((id) => {
-        const mate = online.get(id)
+        const mate = connOf(id)
         return { id, name: mate?.user?.username || 'Duck', online: !!mate }
       }),
       chat: party.chat || [],
@@ -38,7 +57,7 @@ export function createHub(db) {
   function sendParty(party) {
     const view = partyView(party)
     for (const id of party.members) {
-      const mate = online.get(id)
+      const mate = connOf(id)
       if (mate) send(mate.ws, view)
     }
   }
@@ -61,7 +80,7 @@ export function createHub(db) {
   }
 
   async function refreshClub(userId) {
-    const conn = online.get(userId)
+    const conn = connOf(userId)
     if (!conn) return null
     const user = await getUserById(db, userId)
     if (user) conn.user = user
@@ -116,7 +135,7 @@ export function createHub(db) {
     if (!party) return [conn]
     const mates = []
     for (const id of party.members) {
-      const mate = online.get(id)
+      const mate = connOf(id)
       if (mate && !mate.matchId) mates.push(mate)
     }
     return mates.length ? mates : [conn]
@@ -192,7 +211,7 @@ export function createHub(db) {
         color: p.color,
         rank: rankFor(p.careerGoals || 0),
         goalie: !!p.wantGoalie,
-        ready: !!p.ready || p.id === room.hostId,
+        ready: !!p.ready || sameId(p.id, room.hostId),
         side: p.side || null,
       })),
       invites: room.invites,
@@ -201,34 +220,71 @@ export function createHub(db) {
   }
 
   function sendRoom(room) {
-    const view = roomView(room)
-    for (const p of room.players) {
-      const conn = online.get(p.id)
-      if (conn) send(conn.ws, view)
-    }
+    if (!room?.code || roomTimer.has(room.code)) return
+    roomTimer.set(room.code, setTimeout(() => {
+      roomTimer.delete(room.code)
+      const live = rooms.get(room.code)
+      if (!live) return
+      const body = JSON.stringify(roomView(live))
+      if (live.lastBody === body) return
+      live.lastBody = body
+      for (const p of live.players) {
+        const conn = connOf(p.id)
+        if (conn && conn.roomCode === live.code) send(conn.ws, JSON.parse(body))
+      }
+    }, 80))
   }
 
   function leaveRoom(conn) {
+    const userId = Number(conn.user.id)
+    clearTimeout(roomGrace.get(userId))
+    roomGrace.delete(userId)
     if (!conn.roomCode) return
     const room = rooms.get(conn.roomCode)
     conn.roomCode = null
     if (!room || room.started) return
-    room.players = room.players.filter((p) => p.id !== conn.user.id)
+    room.players = room.players.filter((p) => !sameId(p.id, userId))
     if (!room.players.length) {
       rooms.delete(room.code)
       return
     }
-    if (room.hostId === conn.user.id) room.hostId = room.players[0].id
+    if (sameId(room.hostId, userId)) room.hostId = Number(room.players[0].id)
     sendRoom(room)
   }
 
+  function scheduleRoomDrop(userId, code) {
+    const id = Number(userId)
+    clearTimeout(roomGrace.get(id))
+    roomGrace.set(id, setTimeout(() => {
+      roomGrace.delete(id)
+      if (connOf(id)?.roomCode === code) return
+      const room = rooms.get(code)
+      if (!room || room.started) return
+      room.players = room.players.filter((p) => !sameId(p.id, id))
+      if (!room.players.length) {
+        rooms.delete(code)
+        return
+      }
+      if (sameId(room.hostId, id)) room.hostId = Number(room.players[0].id)
+      sendRoom(room)
+    }, 20000))
+  }
+
+  function roomForUser(userId) {
+    for (const room of rooms.values()) {
+      if (room.started) continue
+      if (room.players.some((p) => sameId(p.id, userId))) return room
+    }
+    return null
+  }
+
   function pushNote(userId, note) {
-    const conn = online.get(userId)
+    const conn = connOf(userId)
     if (conn) send(conn.ws, { t: 'note', note })
   }
 
   function deliver(userId, msg) {
-    const conn = online.get(Number(userId))
+    const conn = connOf(userId)
     if (conn) send(conn.ws, msg)
   }
 
@@ -325,7 +381,7 @@ export function createHub(db) {
     match.homeClubId = opts.homeClubId || null
     match.awayClubId = opts.awayClubId || null
     const sockets = new Set()
-    const live = { id, match, sockets, done: false }
+    const live = { id, match, sockets, done: false, frames: [], chat: [] }
     matches.set(id, live)
     for (const conn of humanConns) {
       leaveQueue(conn)
@@ -353,6 +409,25 @@ export function createHub(db) {
       score: live.match.score,
       players: settled,
     })
+    try {
+      const humans = settled.filter((p) => !p.bot)
+      const packed = zlib.gzipSync(Buffer.from(JSON.stringify({ frames: live.frames || [], chat: live.chat || [] }))).toString('base64')
+      await db.prepare(
+        `INSERT INTO match_recordings (match_key, mode, played_at, usernames, user_ids, score_home, score_away, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        live.id,
+        live.match.mode,
+        new Date().toISOString(),
+        humans.map((p) => p.name).join(',').toLowerCase(),
+        humans.map((p) => Number(p.id)).join(','),
+        live.match.score.A | 0,
+        live.match.score.B | 0,
+        packed,
+      )
+    } catch (err) {
+      console.error('recording', err)
+    }
     if (live.match.homeClubId && live.match.awayClubId) {
       await recordClubMatch(db, live.match.homeClubId, live.match.awayClubId, live.match.score)
     } else {
@@ -384,7 +459,7 @@ export function createHub(db) {
     }
     for (const p of live.match.players) {
       if (p.bot) continue
-      const conn = online.get(Number(p.id))
+      const conn = connOf(p.id)
       if (!conn) continue
       send(conn.ws, payload)
       if (conn.matchId === live.id) conn.matchId = null
@@ -416,6 +491,15 @@ export function createHub(db) {
     for (const live of matches.values()) {
       driveBots(live.match)
       const events = step(live.match, TICK)
+      if (netTick % 9 === 0 && live.frames && live.frames.length < 4000) {
+        const ball = live.match.ball
+        live.frames.push({
+          t: Math.round(live.match.elapsed * 10) / 10,
+          s: [live.match.score.A, live.match.score.B],
+          b: [Math.round(ball.x * 100) / 100, Math.round(ball.z * 100) / 100],
+          p: live.match.players.map((p) => [p.id, Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100, Math.round(p.yaw * 100) / 100, p.anim || 'idle']),
+        })
+      }
       const snap = sendSnap ? JSON.stringify(snapshot(live.match, true)) : null
       const extra = events.length ? JSON.stringify({ t: 'events', events }) : null
       for (const ws of live.sockets) {
@@ -532,7 +616,7 @@ export function createHub(db) {
         code,
         mode,
         minutes,
-        hostId: user.id,
+        hostId: Number(user.id),
         clubId: club ? club.id : null,
         clubName: club ? club.name : null,
         clubLogo: club ? club.logo || null : null,
@@ -611,7 +695,7 @@ export function createHub(db) {
     if (msg.t === 'options') {
       const room = rooms.get(conn.roomCode)
       if (!room || room.started) return
-      if (room.hostId !== conn.user.id) return fail(conn, 'Only the host sets the match.')
+      if (!sameId(room.hostId, conn.user.id)) return fail(conn, 'Only the host sets the match.')
       if (!room.clubId || room.versus) return fail(conn, 'Only the host sets the match.')
       const mode = msg.mode
       const minutes = Number(msg.minutes)
@@ -639,7 +723,7 @@ export function createHub(db) {
     }
     if (msg.t === 'invite') {
       const room = rooms.get(conn.roomCode)
-      if (!room || room.hostId !== conn.user.id) return fail(conn, 'Only the host can invite.')
+      if (!room || !sameId(room.hostId, conn.user.id)) return fail(conn, 'Only the host can invite.')
       if (!room.clubId) return fail(conn, 'Invites are for club matches. Turn on Club match when you create the room.')
       const members = await db.prepare(`SELECT u.id, u.username FROM memberships m
         JOIN users u ON u.id = m.user_id
@@ -677,8 +761,8 @@ export function createHub(db) {
     }
     if (msg.t === 'start') {
       const room = rooms.get(conn.roomCode)
-      if (!room || room.hostId !== conn.user.id) return fail(conn, 'Only the host can start.')
-      if ((room.clubId || room.versus) && room.players.some((p) => p.id !== room.hostId && !p.ready)) {
+      if (!room || !sameId(room.hostId, conn.user.id)) return fail(conn, 'Only the host can start.')
+      if ((room.clubId || room.versus) && room.players.some((p) => !sameId(p.id, room.hostId) && !p.ready)) {
         return fail(conn, 'Wait until the other players are ready.')
       }
       const style = msg.bots === 'same' || msg.bots === 'mix' ? msg.bots : null
@@ -696,7 +780,7 @@ export function createHub(db) {
       }
       const conns = []
       for (const p of room.players) {
-        const c = online.get(p.id)
+        const c = connOf(p.id)
         if (!c) return fail(conn, 'A player dropped. Have them rejoin the room.')
         conns.push(c)
       }
@@ -750,6 +834,16 @@ export function createHub(db) {
       if (!text) return
       if (conn.chatAt && Date.now() - conn.chatAt < 400) return
       conn.chatAt = Date.now()
+      if (conn.matchId && matches.has(conn.matchId)) {
+        const live = matches.get(conn.matchId)
+        const line = { id: Number(conn.user.id), name: conn.user.username, text }
+        live.chat = live.chat || []
+        live.chat.push(line)
+        if (live.chat.length > 80) live.chat.shift()
+        const packet = JSON.stringify({ t: 'match-chat', name: line.name, text })
+        for (const sock of live.sockets) if (sock.readyState === 1) sock.send(packet)
+        return
+      }
       const room = conn.roomCode && rooms.get(conn.roomCode)
       if (!room || !room.clubId || room.started) return
       const channel = `c${room.clubId}`
@@ -780,18 +874,19 @@ export function createHub(db) {
       const mates = await db.prepare(`SELECT u.id FROM memberships m
         JOIN users u ON u.id = m.user_id
         WHERE m.club_id = ? AND COALESCE(u.is_bot, 0) = 0`).all(user.club_id)
-      const party = parties.get(`p${conn.user.id}`) || {
-        id: `p${conn.user.id}`,
-        leaderId: conn.user.id,
-        members: new Set([conn.user.id]),
-        chat: [],
+      let party = conn.partyId && parties.get(conn.partyId)
+      if (!party || party.clubId) {
+        party = {
+          id: `p${Number(conn.user.id)}-${randomCode(8)}`,
+          leaderId: Number(conn.user.id),
+          members: new Set([Number(conn.user.id)]),
+          chat: [],
+        }
+        parties.set(party.id, party)
+        conn.partyId = party.id
       }
-      parties.set(party.id, party)
-      party.members.add(conn.user.id)
-      conn.partyId = party.id
-      party.chat = await loadChat(party.id)
       for (const mate of mates) {
-        if (mate.id === conn.user.id || !online.get(mate.id)) continue
+        if (sameId(mate.id, conn.user.id)) continue
         const note = await createNotification(db, {
           userId: mate.id,
           kind: 'party_invite',
@@ -806,34 +901,59 @@ export function createHub(db) {
     }
     if (msg.t === 'party-create') {
       let party = conn.partyId && parties.get(conn.partyId)
-      if (!party) {
-        party = { id: `p${conn.user.id}`, leaderId: conn.user.id, members: new Set([conn.user.id]), chat: [] }
+      if (!party || party.clubId) {
+        party = {
+          id: `p${Number(conn.user.id)}-${randomCode(8)}`,
+          leaderId: Number(conn.user.id),
+          members: new Set([Number(conn.user.id)]),
+          chat: [],
+        }
         parties.set(party.id, party)
         conn.partyId = party.id
-        party.chat = await loadChat(party.id)
       }
       sendParty(party)
       return
     }
     if (msg.t === 'party-invite') {
       const targetId = Number(msg.id)
-      const target = online.get(targetId)
+      const target = connOf(targetId)
       const targetUser = target?.user || await getUserById(db, targetId)
       if (!targetUser || targetUser.is_bot) return fail(conn, 'No player with that id.')
       let party = conn.partyId && parties.get(conn.partyId)
-      if (!party || String(party.id).startsWith('c')) {
-        party = { id: `p${conn.user.id}`, leaderId: conn.user.id, members: new Set([conn.user.id]), chat: [] }
+      if (!party || party.clubId) {
+        party = {
+          id: `p${Number(conn.user.id)}-${randomCode(8)}`,
+          leaderId: Number(conn.user.id),
+          members: new Set([Number(conn.user.id)]),
+          chat: [],
+        }
         parties.set(party.id, party)
         conn.partyId = party.id
-        party.chat = await loadChat(party.id)
       }
       const note = await createNotification(db, {
-        userId: targetUser.id,
+        userId: Number(targetUser.id),
         kind: 'party_invite',
         body: `${conn.user.username} invited you to a party`,
-        payload: { partyId: party.id, from: conn.user.username },
+        payload: { partyId: party.id, from: conn.user.username, fromId: Number(conn.user.id) },
       })
-      pushNote(targetUser.id, note)
+      pushNote(Number(targetUser.id), note)
+      sendParty(party)
+      return
+    }
+    if (msg.t === 'party-kick' || msg.t === 'party-promote') {
+      const party = parties.get(conn.partyId)
+      if (!party || party.clubId || !sameId(party.leaderId, conn.user.id)) return fail(conn, 'Only the party leader can do that.')
+      const targetId = Number(msg.id)
+      if (!party.members.has(targetId) || sameId(targetId, conn.user.id)) return fail(conn, 'Pick another member.')
+      if (msg.t === 'party-promote') party.leaderId = targetId
+      else {
+        party.members.delete(targetId)
+        const kicked = connOf(targetId)
+        if (kicked && kicked.partyId === party.id) {
+          kicked.partyId = null
+          send(kicked.ws, { t: 'party', id: null, clubId: null, members: [], chat: [] })
+        }
+      }
       sendParty(party)
       return
     }
@@ -841,8 +961,13 @@ export function createHub(db) {
       const party = parties.get(conn.partyId)
       conn.partyId = null
       if (party && !party.clubId) {
-        party.members.delete(conn.user.id)
-        sendParty(party)
+        party.members.delete(Number(conn.user.id))
+        if (sameId(party.leaderId, conn.user.id)) {
+          const next = [...party.members][0]
+          if (next) party.leaderId = next
+        }
+        if (!party.members.size) parties.delete(party.id)
+        else sendParty(party)
       }
       send(conn.ws, { t: 'party', id: null, clubId: null, members: [], chat: [] })
       return
@@ -850,14 +975,14 @@ export function createHub(db) {
     if (msg.t === 'party-join') {
       const party = parties.get(String(msg.id))
       if (!party) return fail(conn, 'That party is gone.')
-      party.members.add(conn.user.id)
+      party.members.add(Number(conn.user.id))
       conn.partyId = party.id
-      party.chat = await loadChat(party.id)
+      if (!party.chat?.length) party.chat = await loadChat(party.id)
       sendParty(party)
       return
     }
     if (msg.t === 'join-player') {
-      const target = online.get(Number(msg.id))
+      const target = connOf(msg.id)
       if (!target) return fail(conn, 'They are offline.')
       if (target.matchId) {
         const live = matches.get(target.matchId)
@@ -932,7 +1057,7 @@ export function createHub(db) {
         code,
         mode: modeForSide(Math.ceil((ids.length + 1) / 2)),
         minutes: 3,
-        hostId: conn.user.id,
+        hostId: Number(conn.user.id),
         practice: false,
         goalies: false,
         versus: false,
@@ -960,7 +1085,7 @@ export function createHub(db) {
     }
     if (msg.t === 'invite-name') {
       const room = rooms.get(conn.roomCode)
-      if (!room || room.hostId !== conn.user.id || room.started) return fail(conn, 'Only the host can invite.')
+      if (!room || !sameId(room.hostId, conn.user.id) || room.started) return fail(conn, 'Only the host can invite.')
       const username = cleanUsername(msg.username)
       if (!username) return fail(conn, 'Type their username.')
       const user = await getUserByName(db, username)
@@ -981,7 +1106,7 @@ export function createHub(db) {
       return
     }
     if (msg.t === 'invite-match') {
-      const target = online.get(Number(msg.id))
+      const target = connOf(msg.id)
       if (!target) return fail(conn, 'They are offline.')
       if (!conn.roomCode || !rooms.has(conn.roomCode)) {
         let code = randomCode()
@@ -991,7 +1116,7 @@ export function createHub(db) {
           code,
           mode: '2v2',
           minutes: 3,
-          hostId: conn.user.id,
+          hostId: Number(conn.user.id),
           practice: true,
           goalies: false,
           versus: false,
@@ -1074,7 +1199,7 @@ export function createHub(db) {
   }
 
   function attach(ws, user) {
-    const prev = online.get(user.id)
+    const prev = connOf(user.id)
     if (prev && prev.ws !== ws) {
       prev.alive = false
       try { prev.ws.close() } catch { /* already gone */ }
@@ -1089,19 +1214,30 @@ export function createHub(db) {
       wantGoalie: !!prev?.wantGoalie,
       alive: true,
     }
-    online.set(user.id, conn)
+    online.set(Number(user.id), conn)
     if (prev?.queue) {
       const list = queues.get(prev.queue) || []
       const idx = list.indexOf(prev)
       if (idx >= 0) list[idx] = conn
     }
+    clearTimeout(roomGrace.get(Number(user.id)))
+    roomGrace.delete(Number(user.id))
     if (conn.matchId && matches.has(conn.matchId)) {
       const live = matches.get(conn.matchId)
       live.sockets.add(ws)
       const you = live.match.players.find((p) => p.id === String(user.id))
-      send(ws, { t: 'start', you: { id: you.id, team: you.team, goalie: you.goalie }, snap: snapshot(live.match) })
-    } else if (conn.roomCode && rooms.has(conn.roomCode)) {
-      send(ws, roomView(rooms.get(conn.roomCode)))
+      if (you) send(ws, { t: 'start', you: { id: you.id, team: you.team, goalie: you.goalie }, snap: snapshot(live.match) })
+    } else {
+      let room = conn.roomCode && rooms.get(conn.roomCode)
+      if (!room || room.started) room = roomForUser(user.id)
+      if (room && !room.started) {
+        conn.roomCode = room.code
+        if (sameId(room.hostId, user.id)) room.hostId = Number(user.id)
+        send(ws, roomView(room))
+      } else if (prev?.roomCode) {
+        conn.roomCode = null
+        send(ws, { t: 'left' })
+      }
     }
     send(ws, { t: 'ready' })
     void (async () => {
@@ -1118,7 +1254,7 @@ export function createHub(db) {
     })
     ws.on('close', () => {
       if (!conn.alive) return
-      if (online.get(user.id) !== conn) return
+      if (connOf(user.id) !== conn) return
       leaveQueue(conn)
       if (conn.matchId && matches.has(conn.matchId)) {
         const live = matches.get(conn.matchId)
@@ -1129,10 +1265,10 @@ export function createHub(db) {
           p.cmd.mz = 0
           p.cmd.sprint = false
         }
-      } else {
-        leaveRoom(conn)
+      } else if (conn.roomCode) {
+        scheduleRoomDrop(user.id, conn.roomCode)
       }
-      online.delete(user.id)
+      online.delete(Number(user.id))
     })
   }
 
@@ -1144,7 +1280,7 @@ export function createHub(db) {
       code,
       mode,
       minutes,
-      hostId: ownerId,
+      hostId: Number(ownerId),
       clubId: fromClub.id,
       clubName: fromClub.name,
       clubLogo: fromClub.logo || null,
@@ -1159,7 +1295,7 @@ export function createHub(db) {
       started: false,
     }
     rooms.set(code, room)
-    const conn = online.get(ownerId)
+    const conn = connOf(ownerId)
     if (conn && !conn.matchId) {
       leaveQueue(conn)
       leaveRoom(conn)
@@ -1169,5 +1305,5 @@ export function createHub(db) {
     return room
   }
 
-  return { attach, tick, pushNote, deliver, online, rooms, openChallenge, refreshClub }
+  return { attach, tick, pushNote, deliver, online, rooms, openChallenge, refreshClub, presence }
 }

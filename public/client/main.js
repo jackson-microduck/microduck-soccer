@@ -170,7 +170,14 @@ function onNet(msg) {
     if (state.screen === 'party') render()
     return
   }
+  if (msg.t === 'match-chat') {
+    pushMatchChat(msg.name, msg.text)
+    return
+  }
   if (msg.t === 'room') {
+    const packed = JSON.stringify(msg)
+    if (packed === state.roomPack) return
+    state.roomPack = packed
     state.room = msg
     state.queue = null
     const stay = state.screen === 'club' && msg.clubId && !msg.versus
@@ -741,17 +748,43 @@ function openPlayer(player) {
   nick.maxLength = 16
   nick.placeholder = 'Private nickname'
   nick.value = state.nicks[String(player.id)] || ''
+  const friendButtons = []
+  if (player.friend === 'pending') {
+    friendButtons.push(button('Unsend request', 'ghost', async () => {
+      try {
+        await api('/api/friends/cancel', { id: player.id })
+        player.friend = 'none'
+        toast('Request unsent')
+        pop.remove()
+      } catch (err) { toast(err.message) }
+    }))
+  } else if (player.friend === 'incoming') {
+    friendButtons.push(button('Accept friend', 'primary', async () => {
+      try {
+        await api('/api/friends', { username: player.username })
+        player.friend = 'accepted'
+        toast(`You and ${player.username} are friends`)
+        pop.remove()
+      } catch (err) { toast(err.message) }
+    }))
+  } else if (player.friend !== 'accepted') {
+    friendButtons.push(button('Add friend', 'ghost', async () => {
+      try {
+        const data = await api('/api/friends', { username: player.username })
+        player.friend = data.accepted ? 'accepted' : 'pending'
+        toast(data.accepted ? `You and ${player.username} are friends` : `Asked ${player.username}`)
+        pop.remove()
+      } catch (err) { toast(err.message) }
+    }))
+  }
   pop.append(
     title,
     button('Message', 'primary', () => { pop.remove(); openDm(player) }),
-    button('Add friend', 'ghost', async () => {
-      try {
-        const data = await api('/api/friends', { username: player.username })
-        toast(data.accepted ? `You and ${player.username} are friends` : `Asked ${player.username}`)
-      } catch (err) { toast(err.message) }
+    ...friendButtons,
+    button(player.inMatch ? 'Request to join match' : 'Invite to match', 'ghost', () => {
+      send(player.inMatch ? { t: 'join-player', id: player.id } : { t: 'invite-match', id: player.id })
+      pop.remove()
     }),
-    button('Join', 'ghost', () => { send({ t: 'join-player', id: player.id }); pop.remove() }),
-    button('Invite to match', 'ghost', () => { send({ t: 'invite-match', id: player.id }); pop.remove() }),
     button('Invite to party', 'ghost', () => { send({ t: 'party-invite', id: player.id }); pop.remove() }),
     nick,
     button('Save nickname', 'ghost', async () => {
@@ -873,12 +906,20 @@ function partyCard() {
     box.append(p(`${party.members?.length || 1} in the party`))
     const list = document.createElement('div')
     list.className = 'list'
+    const leader = Number(party.leaderId) === Number(state.me.id)
     for (const member of party.members || []) {
       const row = document.createElement('div')
       row.className = 'member'
       const name = document.createElement('b')
-      name.append(onlineDot(member.online), document.createTextNode(shown(member.id, member.name)))
+      const crown = Number(member.id) === Number(party.leaderId) ? '♛ ' : ''
+      name.append(onlineDot(member.online), document.createTextNode(`${crown}${shown(member.id, member.name)}`))
       row.append(name)
+      if (leader && Number(member.id) !== Number(state.me.id)) {
+        row.append(
+          button('Kick', 'ghost', () => send({ t: 'party-kick', id: member.id })),
+          button('Promote', 'ghost', () => send({ t: 'party-promote', id: member.id })),
+        )
+      }
       list.append(row)
     }
     box.append(list, button('Leave party', 'ghost', () => {
@@ -1105,6 +1146,7 @@ function directoryCard() {
   const search = document.createElement('input')
   search.type = 'search'
   search.placeholder = 'Find a friend'
+  suggestFriends(search)
   search.value = state.directory.q
   search.addEventListener('input', () => {
     state.directory.q = search.value
@@ -1359,6 +1401,7 @@ function clubCard() {
     const who = document.createElement('input')
     who.maxLength = 16
     who.placeholder = 'Their username'
+    suggestFriends(who)
     who.autocomplete = 'off'
     box.append(who, button('Invite', 'primary', async () => {
       try {
@@ -1481,6 +1524,7 @@ function friendsCard() {
   const search = document.createElement('input')
   search.type = 'search'
   search.placeholder = 'Search players'
+  suggestFriends(search)
   search.value = state.friends?.q || ''
   search.addEventListener('input', () => {
     state.friends = { ...(state.friends || { list: [] }), q: search.value }
@@ -1531,13 +1575,18 @@ function paintFriends(list) {
       meta.textContent = `${player.rank} · ${player.goals} goals`
       row.append(name, meta)
       if (player.id !== state.me?.id && player.friend !== 'accepted') {
-        const label = player.friend === 'incoming' ? 'Accept' : player.friend === 'pending' ? 'Requested' : 'Add friend'
+        const label = player.friend === 'incoming' ? 'Accept' : player.friend === 'pending' ? 'Unsend' : 'Add friend'
         row.append(button(label, player.friend === 'incoming' ? 'primary' : 'ghost', async () => {
-          if (player.friend === 'pending') return
           try {
-            const data = await api('/api/friends', { username: player.username })
-            player.friend = data.accepted ? 'accepted' : 'pending'
-            toast(data.accepted ? `You and ${player.username} are friends` : `Asked ${player.username}`)
+            if (player.friend === 'pending') {
+              await api('/api/friends/cancel', { id: player.id })
+              player.friend = 'none'
+              toast('Request unsent')
+            } else {
+              const data = await api('/api/friends', { username: player.username })
+              player.friend = data.accepted ? 'accepted' : 'pending'
+              toast(data.accepted ? `You and ${player.username} are friends` : `Asked ${player.username}`)
+            }
             paintFriends(list)
           } catch (err) { toast(err.message) }
         }))
@@ -1571,6 +1620,10 @@ function paintFriends(list) {
         paintFriends(list)
       }))
     }
+    row.append(button(friend.inMatch ? 'Request to join match' : 'Invite to match', 'ghost', () => {
+      send(friend.inMatch ? { t: 'join-player', id: friend.id } : { t: 'invite-match', id: friend.id })
+      toast(friend.inMatch ? `Asked to join ${friend.username}` : `Invited ${friend.username}`)
+    }))
     row.append(button('Remove', 'ghost', async () => {
       try {
         await api('/api/friends/remove', { id: friend.id })
@@ -1826,11 +1879,12 @@ function roomCard(box) {
   box.append(h('h2', `${room.mode} · ${room.minutes} min`))
   if (room.versus) box.append(p(`Club vs club · ${room.clubName} vs ${room.awayName}`))
   else if (room.clubName) box.append(p(`Club match · ${room.clubName}`))
-  const mine = room.hostId === state.me.id
+  const mine = Number(room.hostId) === Number(state.me.id)
   if (mine && !room.versus) {
     const invite = document.createElement('input')
     invite.maxLength = 16
     invite.placeholder = 'Invite by username'
+    suggestFriends(invite)
     box.append(invite, button('Send invite', 'primary', () => {
       const username = invite.value.trim()
       if (!username) return
@@ -1881,7 +1935,7 @@ function roomCard(box) {
     const row = document.createElement('div')
     row.className = 'member'
     const name = document.createElement('b')
-    name.textContent = `${shown(player.id, player.name)}${player.id === room.hostId ? ' · host' : ''}${player.side === 'A' ? ' · home' : ''}${player.side === 'B' ? ' · away' : ''}${clubRoom && player.ready ? ' · ready' : ''}`
+    name.textContent = `${shown(player.id, player.name)}${Number(player.id) === Number(room.hostId) ? ' · host' : ''}${player.side === 'A' ? ' · home' : ''}${player.side === 'B' ? ' · away' : ''}${clubRoom && player.ready ? ' · ready' : ''}`
     const meta = document.createElement('span')
     meta.className = 'muted'
     meta.textContent = `${player.rank || 'Hatchling'} · ${player.rating}`
@@ -2015,6 +2069,7 @@ function showMatch() {
   window.dispatchEvent(new Event('resize'))
   if (state.scheme === 'phone') screen.orientation?.lock?.('landscape')?.catch(() => {})
   world.resize()
+  buildQuickChat()
 }
 
 function hideMatch() {
@@ -2237,11 +2292,12 @@ function buildPad() {
   const charging = goalieCharging()
   const hasBall = snap?.ball?.owner === String(state.me?.id)
   const phone = state.scheme === 'phone'
-  const buttons = phone
+  const buttons = scoring
+    ? [['spin', 'Spin'], ['quack', 'Quack']]
+    : phone
     ? [
         hasBall ? ['kick', 'Shoot'] : ['slide', 'Tackle'],
         ['spin', 'Spin'],
-        ...(scoring ? [['quack', 'Quack'], ['bob', 'Bob'], ['sit', 'Sit'], ['glide', 'Glide']] : []),
       ]
     : [
         ['sprint', 'Sprint', true],
@@ -2249,7 +2305,6 @@ function buildPad() {
         ['kick', 'Kick'],
         ['slide', 'Slide'],
         ['pass', 'Pass'],
-        ...(scoring ? [['quack', 'Quack'], ['bob', 'Bob'], ['sit', 'Sit'], ['glide', 'Glide']] : []),
       ]
   const signature = JSON.stringify([frozen, scoring, buttons.map((b) => b[0])])
   if (pad.dataset.sig === signature) return
@@ -2727,6 +2782,141 @@ async function logout() {
   render()
 }
 
+function suggestFriends(input) {
+  if (!input || input.dataset.suggest) return
+  input.dataset.suggest = '1'
+  const box = document.createElement('div')
+  box.className = 'suggest'
+  input.after(box)
+  const paint = () => {
+    const q = input.value.trim().toLowerCase()
+    box.replaceChildren()
+    if (!q) return
+    const hits = (state.friends?.list || []).filter((f) => f.username.toLowerCase().includes(q)).slice(0, 6)
+    for (const friend of hits) {
+      const choice = document.createElement('button')
+      choice.type = 'button'
+      choice.textContent = friend.username
+      choice.addEventListener('click', () => {
+        input.value = friend.username
+        input.dispatchEvent(new Event('input'))
+        box.replaceChildren()
+      })
+      box.append(choice)
+    }
+  }
+  input.addEventListener('focus', () => { if (!state.friends) loadFriends().then(paint).catch(() => {}) })
+  input.addEventListener('input', paint)
+}
+
+function showAdmin() {
+  let panel = document.getElementById('admin-panel')
+  if (!panel) {
+    panel = document.createElement('div')
+    panel.id = 'admin-panel'
+    document.body.append(panel)
+  }
+  panel.replaceChildren()
+  const search = document.createElement('input')
+  search.placeholder = 'Player in recordings'
+  const hints = document.createElement('div')
+  hints.className = 'suggest'
+  const list = document.createElement('div')
+  list.className = 'list'
+  const stage = document.createElement('div')
+  search.addEventListener('input', async () => {
+    hints.replaceChildren()
+    const q = search.value.trim()
+    if (!q) return
+    try {
+      const data = await api(`/api/admin/suggest?q=${encodeURIComponent(q)}`)
+      for (const name of data.names || []) {
+        const choice = document.createElement('button')
+        choice.type = 'button'
+        choice.textContent = name
+        choice.addEventListener('click', () => { search.value = name; hints.replaceChildren(); loadRecs() })
+        hints.append(choice)
+      }
+    } catch (err) { toast(err.message) }
+  })
+  async function loadRecs() {
+    list.replaceChildren()
+    stage.replaceChildren()
+    try {
+      const data = await api(`/api/admin/recordings?username=${encodeURIComponent(search.value.trim())}`)
+      const rows = data.recordings || []
+      if (!rows.length) list.append(p('No recordings.', 'muted'))
+      rows.forEach((row, i) => {
+        list.append(button(`${i + 1}. ${row.usernames} · ${row.score_home}-${row.score_away} · ${row.mode}`, 'ghost', () => openRec(row.id)))
+      })
+    } catch (err) { toast(err.message) }
+  }
+  async function openRec(id) {
+    stage.replaceChildren()
+    const data = await api(`/api/admin/recordings/${id}`)
+    const canvas = document.createElement('canvas')
+    canvas.width = 320
+    canvas.height = 180
+    const log = document.createElement('div')
+    log.className = 'chat-log'
+    for (const line of data.chat || []) {
+      const row = document.createElement('div')
+      row.textContent = `${line.name}: ${line.text}`
+      log.append(row)
+    }
+    if (!log.childNodes.length) log.append(p('No match chat.', 'muted'))
+    stage.append(canvas, log)
+    const frames = data.frames || []
+    let i = 0
+    const ctx = canvas.getContext('2d')
+    const draw = () => {
+      const frame = frames[i] || frames[frames.length - 1]
+      ctx.fillStyle = '#1d4d32'
+      ctx.fillRect(0, 0, 320, 180)
+      if (!frame) return
+      const scale = (n, span) => 160 + (n / Math.max(3, span)) * 140
+      for (const player of frame.p || []) {
+        ctx.fillStyle = '#fff6ea'
+        ctx.beginPath()
+        ctx.arc(scale(player[1], 6), scale(player[2], 8), 4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.fillStyle = '#ffb000'
+      ctx.beginPath()
+      ctx.arc(scale(frame.b[0], 6), scale(frame.b[1], 8), 3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    draw()
+    const timer = setInterval(() => {
+      if (!document.body.contains(canvas)) return clearInterval(timer)
+      i = Math.min(frames.length - 1, i + 1)
+      draw()
+      if (i >= frames.length - 1) clearInterval(timer)
+    }, 100)
+  }
+  async function loadFiles() {
+    list.replaceChildren()
+    stage.replaceChildren()
+    try {
+      const data = await api(`/api/admin/chats?username=${encodeURIComponent(search.value.trim())}`)
+      for (const line of data.dms || []) list.append(p(`DM ${line.from_id}→${line.to_id}: ${line.body}`, 'muted'))
+      for (const line of data.chats || []) list.append(p(`${line.channel} · ${line.username}: ${line.body}`, 'muted'))
+      if (!list.childNodes.length) list.append(p('No saved chats.', 'muted'))
+    } catch (err) { toast(err.message) }
+  }
+  panel.append(
+    h('h3', 'Admin'),
+    search,
+    hints,
+    button('Recordings', 'primary', loadRecs),
+    button('Files', 'ghost', loadFiles),
+    button('Close', 'ghost', () => panel.remove()),
+    list,
+    stage,
+  )
+  loadRecs()
+}
+
 async function boot() {
   setupInput()
   syncTouch()
@@ -2759,6 +2949,18 @@ async function boot() {
     state.screen = 'auth'
   }
   render()
+  const adminDot = document.createElement('button')
+  adminDot.id = 'admin-dot'
+  adminDot.type = 'button'
+  adminDot.addEventListener('click', async () => {
+    const code = prompt('Admin code')
+    if (!code) return
+    try {
+      await api('/api/admin/unlock', { code })
+      showAdmin()
+    } catch (err) { toast(err.message) }
+  })
+  document.body.append(adminDot)
   setInterval(async () => {
     if (!state.me || state.screen === 'match') return
     const before = JSON.stringify(state.notes)

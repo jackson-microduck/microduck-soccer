@@ -1,3 +1,4 @@
+import zlib from 'node:zlib'
 import express from 'express'
 import http from 'http'
 import path from 'path'
@@ -255,13 +256,25 @@ export async function start(opts = {}) {
     const user = await requireUser(req, res)
     if (!user) return
     const rows = await db.prepare('SELECT id, username, goals FROM users WHERE COALESCE(is_bot, 0) = 0').all()
-    const players = rows.map((row) => ({
-      id: row.id,
-      username: row.username,
-      goals: row.goals || 0,
-      rank: rankFor(row.goals),
-      online: hub.online.has(row.id),
-    }))
+    const edges = await db.prepare('SELECT user_id, friend_id, status FROM friend_edges WHERE user_id = ? OR friend_id = ?').all(user.id, user.id)
+    const friendOf = (id) => {
+      const row = edges.find((edge) => edge.user_id === id || edge.friend_id === id)
+      if (!row || (row.status !== 'accepted' && row.status !== 'pending')) return 'none'
+      if (row.status === 'accepted') return 'accepted'
+      return row.user_id === user.id ? 'pending' : 'incoming'
+    }
+    const players = rows.map((row) => {
+      const spot = hub.presence(row.id)
+      return {
+        id: row.id,
+        username: row.username,
+        goals: row.goals || 0,
+        rank: rankFor(row.goals),
+        online: spot.online,
+        inMatch: spot.inMatch,
+        friend: friendOf(row.id),
+      }
+    })
     players.sort((a, b) => Number(b.online) - Number(a.online) || a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }))
     res.json({ players })
   }))
@@ -667,10 +680,10 @@ export async function start(opts = {}) {
   app.get('/api/friends', route(async (req, res) => {
     const user = await requireUser(req, res)
     if (!user) return
-    const friends = (await listFriends(db, user.id)).map((friend) => ({
-      ...friend,
-      online: hub.online.has(friend.id),
-    }))
+    const friends = (await listFriends(db, user.id)).map((friend) => {
+      const spot = hub.presence(friend.id)
+      return { ...friend, online: spot.online, inMatch: spot.inMatch }
+    })
     res.json({ friends })
   }))
 
@@ -697,6 +710,25 @@ export async function start(opts = {}) {
         payload: { fromId: user.id, from: user.username },
       })
       hub.pushNote(target.id, note)
+    }
+    res.json({ ok: true })
+  }))
+
+  app.post('/api/friends/cancel', route(async (req, res) => {
+    const user = await requireUser(req, res)
+    if (!user) return
+    const id = routeId(req.body?.id)
+    const name = cleanUsername(req.body?.username)
+    const target = id ? await getUserById(db, id) : name ? await getUserByName(db, name) : null
+    if (!target) return res.status(404).json({ error: 'No player with that name.' })
+    await db.prepare('DELETE FROM friend_edges WHERE user_id = ? AND friend_id = ? AND status = ?').run(user.id, target.id, 'pending')
+    const notes = await db.prepare(`SELECT id, payload FROM notifications WHERE user_id = ? AND kind = ? AND status = ?`).all(target.id, 'friend_request', 'pending')
+    for (const note of notes) {
+      let payload = {}
+      try { payload = JSON.parse(note.payload) } catch { payload = {} }
+      if (Number(payload.fromId) === Number(user.id)) {
+        await db.prepare('UPDATE notifications SET status = ? WHERE id = ?').run('declined', note.id)
+      }
     }
     res.json({ ok: true })
   }))
@@ -734,13 +766,81 @@ export async function start(opts = {}) {
     res.json({ ok: true })
   }))
 
+  const adminSessions = new Set()
+  function adminOk(req) {
+    const header = req.get('x-admin-token') || String(req.query.token || '')
+    if (process.env.ADMIN_TOKEN && header && header === process.env.ADMIN_TOKEN) return true
+    const cookie = readCookie(req, 'md_admin')
+    return !!(cookie && adminSessions.has(cookie))
+  }
+  app.post('/api/admin/unlock', route(async (req, res) => {
+    const expected = process.env.ADMIN_CODE || ''
+    const code = String(req.body?.code || '')
+    if (!expected || code !== expected) return res.status(403).json({ error: 'No.' })
+    const token = randomToken()
+    adminSessions.add(token)
+    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https'
+    res.setHeader('Set-Cookie', [`md_admin=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=43200', secure ? 'Secure' : ''].filter(Boolean).join('; '))
+    res.json({ ok: true })
+  }))
   app.get('/api/admin/reports', route(async (req, res) => {
-    const user = await requireUser(req, res)
-    if (!user) return
-    const token = process.env.ADMIN_TOKEN || ''
-    const allowed = user.username.toLowerCase() === 'admin' || (token && req.get('x-admin-token') === token)
-    if (!allowed) return res.status(403).json({ error: 'Admin only.' })
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
     res.json({ reports: await listReports(db) })
+  }))
+  app.get('/api/admin/suggest', route(async (req, res) => {
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
+    const q = String(req.query.q || '').trim().toLowerCase()
+    const rows = await db.prepare('SELECT usernames FROM match_recordings ORDER BY id DESC LIMIT 300').all()
+    const counts = new Map()
+    for (const row of rows) {
+      for (const name of String(row.usernames || '').split(',')) {
+        const trimmed = name.trim()
+        if (!trimmed) continue
+        if (q && !trimmed.includes(q)) continue
+        counts.set(trimmed, (counts.get(trimmed) || 0) + 1)
+      }
+    }
+    const names = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8).map(([name]) => name)
+    res.json({ names })
+  }))
+  app.get('/api/admin/recordings', route(async (req, res) => {
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
+    const name = String(req.query.username || '').trim().toLowerCase()
+    const rows = name
+      ? await db.prepare(`SELECT id, match_key, mode, played_at, usernames, score_home, score_away FROM match_recordings
+          WHERE usernames LIKE ? ORDER BY id DESC LIMIT 40`).all(`%${name}%`)
+      : await db.prepare('SELECT id, match_key, mode, played_at, usernames, score_home, score_away FROM match_recordings ORDER BY id DESC LIMIT 40').all()
+    res.json({ recordings: rows })
+  }))
+  app.get('/api/admin/recordings/:id', route(async (req, res) => {
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
+    const row = await db.prepare('SELECT * FROM match_recordings WHERE id = ?').get(routeId(req.params.id))
+    if (!row) return res.status(404).json({ error: 'No recording.' })
+    let packed = { frames: [], chat: [] }
+    try {
+      packed = JSON.parse(zlib.gunzipSync(Buffer.from(row.data, 'base64')).toString())
+    } catch { packed = { frames: [], chat: [] } }
+    res.json({
+      id: row.id,
+      mode: row.mode,
+      playedAt: row.played_at,
+      usernames: row.usernames,
+      score: [row.score_home, row.score_away],
+      frames: packed.frames || [],
+      chat: packed.chat || [],
+    })
+  }))
+  app.get('/api/admin/chats', route(async (req, res) => {
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
+    const name = String(req.query.username || '').trim()
+    const user = name ? await getUserByName(db, name) : null
+    const dms = user
+      ? await db.prepare(`SELECT id, from_id, to_id, body, created_at FROM direct_messages WHERE from_id = ? OR to_id = ? ORDER BY id DESC LIMIT 80`).all(user.id, user.id)
+      : await db.prepare('SELECT id, from_id, to_id, body, created_at FROM direct_messages ORDER BY id DESC LIMIT 40').all()
+    const chats = user
+      ? await db.prepare(`SELECT id, channel, username, body, created_at FROM chat_messages WHERE user_id = ? OR username = ? ORDER BY id DESC LIMIT 80`).all(user.id, user.username)
+      : await db.prepare('SELECT id, channel, username, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 40').all()
+    res.json({ dms, chats })
   }))
 
   app.use('/vendor/three', express.static(path.join(root, 'node_modules/three')))
