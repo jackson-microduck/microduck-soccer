@@ -48,7 +48,7 @@ export function createHub(db) {
       clubId: party.clubId || null,
       members: [...party.members].map((id) => {
         const mate = connOf(id)
-        return { id, name: mate?.user?.username || 'Duck', online: !!mate }
+        return { id, name: mate?.user?.username || party.names?.[id] || party.names?.[Number(id)] || 'Player', online: !!mate }
       }),
       chat: party.chat || [],
     }
@@ -777,7 +777,7 @@ export function createHub(db) {
       } else if (style === 'same' && (room.players.length < 1 || room.players.length > 5)) {
         return fail(conn, 'One team can have up to 5.')
       } else if (!style && room.players.length < 2 && !room.practice) {
-        return fail(conn, 'Need at least 2 players.')
+        return fail(conn, 'Invite a friend, or tap Our team vs bots.')
       }
       const conns = []
       for (const p of room.players) {
@@ -884,6 +884,7 @@ export function createHub(db) {
           id: `p${Number(conn.user.id)}-${randomCode(8)}`,
           leaderId: Number(conn.user.id),
           members: new Set([Number(conn.user.id)]),
+          names: { [Number(conn.user.id)]: conn.user.username },
           chat: [],
         }
         parties.set(party.id, party)
@@ -910,6 +911,7 @@ export function createHub(db) {
           id: `p${Number(conn.user.id)}-${randomCode(8)}`,
           leaderId: Number(conn.user.id),
           members: new Set([Number(conn.user.id)]),
+          names: { [Number(conn.user.id)]: conn.user.username },
           chat: [],
         }
         parties.set(party.id, party)
@@ -929,6 +931,7 @@ export function createHub(db) {
           id: `p${Number(conn.user.id)}-${randomCode(8)}`,
           leaderId: Number(conn.user.id),
           members: new Set([Number(conn.user.id)]),
+          names: { [Number(conn.user.id)]: conn.user.username },
           chat: [],
         }
         parties.set(party.id, party)
@@ -948,10 +951,12 @@ export function createHub(db) {
       const party = parties.get(conn.partyId)
       if (!party || party.clubId || !sameId(party.leaderId, conn.user.id)) return fail(conn, 'Only the party leader can do that.')
       const targetId = Number(msg.id)
-      if (!party.members.has(targetId) || sameId(targetId, conn.user.id)) return fail(conn, 'Pick another member.')
-      if (msg.t === 'party-promote') party.leaderId = targetId
+      const memberId = [...party.members].find((id) => sameId(id, targetId))
+      if (memberId == null || sameId(targetId, conn.user.id)) return fail(conn, 'Pick another member.')
+      if (msg.t === 'party-promote') party.leaderId = Number(memberId)
       else {
-        party.members.delete(targetId)
+        party.members.delete(memberId)
+        if (party.names) delete party.names[memberId]
         const kicked = connOf(targetId)
         if (kicked && kicked.partyId === party.id) {
           kicked.partyId = null
@@ -985,6 +990,8 @@ export function createHub(db) {
       })
       if (!allowed) return fail(conn, 'That invite is not for you.')
       party.members.add(Number(conn.user.id))
+      party.names = party.names || {}
+      party.names[Number(conn.user.id)] = conn.user.username
       conn.partyId = party.id
       if (!party.chat?.length) party.chat = await loadChat(party.id)
       sendParty(party)

@@ -941,6 +941,11 @@ function partyCard() {
     const list = document.createElement('div')
     list.className = 'list'
     const leader = Number(party.leaderId) === Number(state.me.id)
+    if (leader) box.append(p('You have the crown. Kick or Promote is under each player.', 'muted'))
+    else {
+      const boss = (party.members || []).find((member) => Number(member.id) === Number(party.leaderId))
+      box.append(p(`${boss ? shown(boss.id, boss.name) : 'The leader'} has the crown.`, 'muted'))
+    }
     for (const member of party.members || []) {
       const row = document.createElement('div')
       row.className = 'member'
@@ -1506,7 +1511,7 @@ function clubCard() {
         minutes: state.minutes,
         clubOnly: true,
         practice: true,
-        goalies: state.mode === '3v3' && state.goalies !== false,
+        goalies: false,
       })
     }))
   }
@@ -1515,14 +1520,14 @@ function clubCard() {
     const opponent = document.createElement('input')
     opponent.maxLength = 24
     opponent.placeholder = 'Their club name'
-    box.append(opponent, p(`Sends a ${state.mode} · ${state.minutes} min${state.mode === '3v3' ? (state.goalies ? ' · goalies' : ' · no goalies') : ''} challenge. Set that in Match first.`, 'muted'))
+    box.append(opponent, p(`Sends a ${state.mode} · ${state.minutes} min challenge. Everyone plays in the field.`, 'muted'))
     box.append(button('Send challenge', 'primary', async () => {
       try {
         await api('/api/clubs/challenge', {
           name: opponent.value,
           mode: state.mode,
           minutes: state.minutes,
-          goalies: state.mode === '3v3' && state.goalies !== false,
+          goalies: false,
         })
         toast('Challenge sent')
       } catch (err) { toast(err.message) }
@@ -1667,7 +1672,7 @@ function paintFriends(list) {
       send(friend.inMatch ? { t: 'join-player', id: friend.id } : { t: 'invite-match', id: friend.id })
       toast(friend.inMatch ? `Asked to join ${friend.username}` : `Invited ${friend.username}`)
     }))
-    row.append(button('Remove', 'ghost', async () => {
+    row.append(button('Unfriend', 'ghost', async () => {
       try {
         await api('/api/friends/remove', { id: friend.id })
         await loadFriends()
@@ -1804,14 +1809,14 @@ function ranksCard() {
   const playerRows = state.ranks.players || []
   if (!playerRows.length) players.append(p('No players yet.', 'muted'))
   const youInList = playerRows.some((row) => row.id === state.me.id)
-  for (const player of playerRows) {
+  playerRows.forEach((player, i) => {
     players.append(rankRow(
-      player.goals,
+      i + 1,
       `${rankFor(player.goals)} · ${player.username}`,
       `${player.goals} goals · ${player.wins} wins`,
       player.id === state.me.id,
     ))
-  }
+  })
   if (state.ranks.you && !youInList) {
     const you = state.ranks.you
     players.append(rankRow(you.goals, `${rankFor(you.goals)} · ${you.username} (you)`, `${you.goals} goals · ${you.wins} wins`, true))
@@ -1825,9 +1830,8 @@ function lobbyCard() {
   box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Match'))
   if (state.queue) {
-    const keeper = state.queue.mode === '3v3' ? (state.queue.goalies === false ? ' · no goalies' : ' · goalies') : ''
     const kind = state.queue.quick ? 'Quick match' : 'Ranked queue'
-    box.append(p(`${kind}: ${state.queue.mode} · ${state.queue.minutes} min${keeper}. ${state.queue.count}/${state.queue.need} ducks.`))
+    box.append(p(`${kind}: ${state.queue.mode} · ${state.queue.minutes} min. ${state.queue.count}/${state.queue.need} ducks.`))
     if (state.queue.quick) box.append(p('If the queue is still short, practice ducks fill in and the match starts.', 'muted'))
     box.append(button('Leave queue', 'ghost', () => send({ t: 'leave-queue' })))
     return box
@@ -2293,7 +2297,7 @@ function dragCharge(y) {
 }
 function fireCharge() {
   if (!charge) return
-  const quick = performance.now() - charge.t < 180 && charge.moved < 16
+  const quick = charge.moved < 16
   input.power = quick ? 1 : charge.power
   input.kick += 1
   playKick()
@@ -2482,7 +2486,8 @@ function showSchemePicker() {
     b.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      confirmScheme(id)
+      pick.value = id
+      for (const other of buttons) other.classList.toggle('on', other === b)
     })
     buttons.push(b)
     row.append(b)

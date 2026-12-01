@@ -353,7 +353,7 @@ export function setInput(match, id, msg) {
     const want = Math.atan2(dx, dz)
     let diff = ((want - face + Math.PI) % (Math.PI * 2)) - Math.PI
     if (diff < -Math.PI) diff += Math.PI * 2
-    if (dist < 24 && Math.abs(diff) < 1.35) {
+    if (dist < 24 && Math.abs(diff) < 2.2) {
       p.cmd.aimX = aimX
       p.cmd.aimZ = aimZ
     }
