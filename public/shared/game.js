@@ -427,7 +427,7 @@ function releaseBall(match, p, speed, lift, pass, exact) {
   p.yaw = Math.atan2(dx, dz)
   ball.vy = lift
   ball.grabLock = 0.32
-  p.pickupLock = Math.max(0.55, Math.min(1.8, dist / Math.max(2.2, speed)))
+  p.pickupLock = Math.max(pass ? 0.95 : 0.55, Math.min(1.8, dist / Math.max(2.2, speed)))
   p.kickT = 0.38
   p.anim = 'kick'
   p.animT = 0

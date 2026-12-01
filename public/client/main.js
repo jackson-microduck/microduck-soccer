@@ -200,6 +200,14 @@ function onNet(msg) {
     render()
     return
   }
+  if (msg.t === 'party-invited') {
+    toast(msg.name ? `Invited ${msg.name}` : 'Invite sent')
+    return
+  }
+  if (msg.t === 'invited') {
+    toast(msg.name ? `Invited ${msg.name}` : 'Invite sent')
+    return
+  }
   if (msg.t === 'note') {
     incomingNote(msg.note)
     return
@@ -991,7 +999,6 @@ function partyCard() {
     if (party?.members?.some((member) => member.id === friend.id)) continue
     box.append(button(`Invite ${shown(friend.id, friend.username)}`, 'ghost', () => {
       send({ t: 'party-invite', id: friend.id })
-      toast(`Invited ${friend.username}`)
     }))
   }
   return box
@@ -1631,7 +1638,7 @@ function paintFriends(list) {
       name.addEventListener('click', () => openPlayer(player))
       const meta = document.createElement('span')
       meta.className = 'muted'
-      meta.textContent = `${player.rank} · ${player.goals} goals`
+      meta.textContent = `${player.online ? 'Online' : 'Offline'} · ${player.rank} · ${player.goals} goals`
       row.append(name, meta)
       if (player.id !== state.me?.id && player.friend !== 'accepted') {
         const label = player.friend === 'incoming' ? 'Accept' : player.friend === 'pending' ? 'Unsend' : 'Add friend'
@@ -1681,7 +1688,6 @@ function paintFriends(list) {
     }
     row.append(button(friend.inMatch ? 'Request to join match' : 'Invite to match', 'ghost', () => {
       send(friend.inMatch ? { t: 'join-player', id: friend.id } : { t: 'invite-match', id: friend.id })
-      toast(friend.inMatch ? `Asked to join ${friend.username}` : `Invited ${friend.username}`)
     }))
     row.append(button('Unfriend', 'ghost', async () => {
       if (!confirm(`Unfriend ${friend.username}?`)) return
@@ -1952,7 +1958,6 @@ function roomCard(box) {
       if (!username) return
       send({ t: 'invite-name', username })
       invite.value = ''
-      toast('Invite sent')
     }))
   }
   const code = document.createElement('button')
@@ -2190,7 +2195,7 @@ function buildQuickChat() {
     row.append(log)
     const buttons = document.createElement('div')
     buttons.className = 'quick-row'
-    for (const text of ['Nice!', 'I got it', 'Pass', 'Sorry']) {
+    for (const text of ['Nice!', 'I got it', 'Your ball', 'Sorry']) {
       buttons.append(button(text, 'ghost', () => send({ t: 'say', text })))
     }
     row.append(buttons)
@@ -2265,7 +2270,9 @@ function updateHud(snap) {
     banner.classList.remove('hidden')
     banner.replaceChildren()
     const title = document.createElement('b')
-    title.textContent = 'Get ready'
+    const owner = (snap.players || []).find((p) => p.id === snap.ball?.owner)
+    const yours = owner && me && owner.team && owner.team === me.team
+    title.textContent = yours ? 'Your ball' : owner ? 'Their ball' : 'Get ready'
     banner.append(title)
   } else banner.classList.add('hidden')
   buildPad()

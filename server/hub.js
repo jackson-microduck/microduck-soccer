@@ -945,6 +945,7 @@ export function createHub(db) {
       })
       pushNote(Number(targetUser.id), note)
       sendParty(party)
+      send(conn.ws, { t: 'party-invited', name: targetUser.username })
       return
     }
     if (msg.t === 'party-kick' || msg.t === 'party-promote') {
@@ -1119,6 +1120,7 @@ export function createHub(db) {
       if (!room.invites.some((invite) => invite.id === user.id)) room.invites.push({ id: user.id, name: user.username })
       pushNote(user.id, note)
       sendRoom(room)
+      send(conn.ws, { t: 'invited', name: user.username, count: 1 })
       return
     }
     if (msg.t === 'invite-match') {
@@ -1153,6 +1155,7 @@ export function createHub(db) {
         payload: { roomCode: room.code, mode: room.mode, minutes: room.minutes, others: [] },
       })
       pushNote(target.user.id, note)
+      send(conn.ws, { t: 'invited', name: target.user.username, count: 1 })
       return
     }
     if (msg.t === 'club-lobby') {

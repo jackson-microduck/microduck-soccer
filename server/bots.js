@@ -141,8 +141,10 @@ export function driveBots(match) {
         const ownZ = -dir * (match.length / 2 - 0.9)
         const guard = guardBot(match, p.team, pressId)
         if (guard && p.id === guard.id) {
-          const tx = clamp(carrier.x * 0.4, -Math.max(0.4, match.goalW), Math.max(0.4, match.goalW))
+          const mouth = Math.max(0.25, match.goalW / 2 - 0.05)
+          const tx = clamp(carrier.x * 0.35, -mouth, mouth)
           moveToward(p, tx, ownZ, profile.move)
+          face(p, carrier.x, carrier.z)
           continue
         }
         if (p.id === pressId) {
@@ -164,7 +166,14 @@ export function driveBots(match) {
       }
       continue
     }
-    if (p.id === chaseId) {
+    const ownZ = -dir * (match.length / 2 - 0.9)
+    const guard = guardBot(match, p.team, chaseId)
+    const inOurHalf = dir === 1 ? ball.z < 0.5 : ball.z > -0.5
+    if (guard && p.id === guard.id && inOurHalf) {
+      if (Math.hypot(ball.x - p.x, ball.z - p.z) < 2.2) moveToward(p, ball.x, ball.z, profile.move)
+      else moveToward(p, clamp(ball.x, -match.goalW / 2, match.goalW / 2), ownZ, profile.support)
+      face(p, ball.x, ball.z)
+    } else if (p.id === chaseId) {
       const dist = moveToward(p, ball.x, ball.z, profile.move)
       p.cmd.sprint = dist > profile.sprintAt && p.stamina > profile.sprintMin
     } else {

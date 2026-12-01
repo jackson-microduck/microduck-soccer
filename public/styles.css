@@ -666,8 +666,10 @@ body.phone #stick,
 body.touch #stick,
 body.phone #pad,
 body.touch #pad { pointer-events: auto; display: flex; flex-direction: row; gap: 8px; }
+body.phone #pad,
+body.touch #pad { max-width: min(280px, calc(100vw - 16px)); }
 body.phone #pad button,
-body.touch #pad button { min-width: 84px; height: 56px; font-size: 15px; }
+body.touch #pad button { min-width: 0; flex: 1 1 64px; height: 56px; font-size: 14px; padding: 0 6px; }
 body.phone #behind,
 body.touch #behind {
   left: auto;
