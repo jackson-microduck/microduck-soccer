@@ -545,14 +545,14 @@ function homeCard() {
     }))
   }
   if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play vs bots. The ball sticks to your feet. Slide to take it.'))
-  hero.append(p('Match setup is for friends, clubs, and longer games.'))
+  hero.append(p(`Play vs bots starts a ${state.mode || '1v1'} right away. Match setup is for friends and longer games.`, 'muted'))
   const slot = document.createElement('div')
   slot.id = 'hero-slot'
   const actions = document.createElement('div')
   actions.className = 'actions home-actions'
   actions.append(
     button('Play vs bots', 'primary big', () => {
-      send({ t: 'bots', mode: '1v1', minutes: 3, difficulty: 'medium', goalies: false })
+      send({ t: 'bots', mode: state.mode || '1v1', minutes: state.minutes || 3, difficulty: state.difficulty || 'medium', goalies: false })
     }),
     button('Match setup', 'ghost', () => { state.screen = 'lobby'; state.error = ''; render() }),
     button('Club', 'ghost', () => { state.screen = 'club'; state.askedClub = 0; render() }),
@@ -965,6 +965,7 @@ function partyCard() {
       list.append(row)
     }
     box.append(list, button('Leave party', 'ghost', () => {
+      if (!confirm('Leave this party?')) return
       state.party = null
       state.chatOpen = false
       paintPartyDock()
@@ -1675,6 +1676,7 @@ function paintFriends(list) {
       toast(friend.inMatch ? `Asked to join ${friend.username}` : `Invited ${friend.username}`)
     }))
     row.append(button('Unfriend', 'ghost', async () => {
+      if (!confirm(`Unfriend ${friend.username}?`)) return
       try {
         await api('/api/friends/remove', { id: friend.id })
         await loadFriends()
@@ -2112,7 +2114,7 @@ function resultsCard() {
     list.append(row)
   }
   box.append(list, button('Play vs bots', 'primary', () => {
-    send({ t: 'bots', mode: '1v1', minutes: 3, difficulty: result.difficulty || 'medium', goalies: false })
+    send({ t: 'bots', mode: state.mode || '1v1', minutes: state.minutes || 3, difficulty: result.difficulty || state.difficulty || 'medium', goalies: false })
   }), button('Back home', 'ghost', () => { state.screen = 'home'; render() }))
   return box
 }
@@ -2127,7 +2129,7 @@ function showMatch() {
   syncTouch()
   buildPad()
   maybeTips()
-  document.getElementById('orient')?.classList.remove('hidden')
+  document.getElementById('orient')?.classList.toggle('hidden', window.innerWidth > window.innerHeight)
   syncOrient()
   window.dispatchEvent(new Event('resize'))
   if (state.scheme === 'phone') screen.orientation?.lock?.('landscape')?.catch(() => {})

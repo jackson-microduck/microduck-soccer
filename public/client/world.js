@@ -468,7 +468,7 @@ export async function createWorld(canvas) {
   let renderer = makeRenderer(canvas, simple)
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#d7ecff')
-  scene.fog = new THREE.Fog('#d7ecff', 8, 18)
+  scene.fog = new THREE.Fog('#d7ecff', 14, 36)
   const camera = new THREE.PerspectiveCamera(52, 1, 0.05, 40)
   scene.add(new THREE.HemisphereLight('#fff8ee', '#c9a27a', 1.25))
   const sun = new THREE.DirectionalLight('#fffaf2', 1.45)
@@ -703,6 +703,10 @@ export async function createWorld(canvas) {
           view.x = pred.x
           view.z = pred.z
           view.yaw = pred.yaw
+        } else if (mine && (p.anim === 'slide' || p.anim === 'fall' || p.anim === 'getup')) {
+          view.x = p.x
+          view.z = p.z
+          view.yaw = p.yaw
         } else if (mine) {
           view.x = damp(view.x, p.x, 8, dt)
           view.z = damp(view.z, p.z, 8, dt)

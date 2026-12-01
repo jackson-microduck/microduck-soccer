@@ -477,7 +477,8 @@ function handleButtons(match, p) {
     p.slideT = SLIDE_TIME
     p.slideCd = SLIDE_COOLDOWN
     p.slideHit = false
-    p.slideYaw = p.yaw
+    const moving = hypot(p.vx, p.vz)
+    p.slideYaw = moving > 0.35 ? Math.atan2(p.vx, p.vz) : p.yaw
     p.anim = 'slide'
     p.animT = 0
   }

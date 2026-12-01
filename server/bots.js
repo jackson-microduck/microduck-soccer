@@ -146,11 +146,13 @@ export function driveBots(match) {
             p.pressed.slide = true
           }
         } else {
-          moveToward(p, p.team === 'A' ? -0.7 : 0.7, goalZ * 0.35, profile.support)
+          const span = Math.max(1.2, match.width * 0.34)
+          const spotX = ((hash(p.id) % 5) - 2) * (span / 4)
+          moveToward(p, p.team === 'A' ? -Math.abs(spotX) : Math.abs(spotX), goalZ * 0.35, profile.support)
         }
       } else if (carrier) {
         const spotZ = clamp(carrier.z + dir * 1.15, -match.length / 2 + 0.6, match.length / 2 - 0.6)
-        const spotX = ((hash(p.id) % 3) - 1) * 0.7
+        const spotX = ((hash(p.id) % 5) - 2) * Math.max(0.45, match.width * 0.08)
         moveToward(p, spotX, spotZ, profile.support)
       }
       continue
@@ -201,9 +203,12 @@ function driveCarrier(match, p, profile, goalZ, dir) {
     moveToward(p, shotX, goalZ, profile.move * 0.5)
     return
   }
-  const shotDist = Math.hypot(shotX - p.x, goalZ - p.z)
-  if (shotDist < profile.shootDist && Math.abs(p.x) < match.goalW * 0.7) {
+  const shotDist = Math.abs(goalZ - p.z)
+  if (shotDist < profile.shootDist + 0.8 && Math.abs(p.x) < match.goalW * 0.5 + 1.1) {
     face(p, shotX, goalZ)
+    p.cmd.aim = p.yaw
+    p.cmd.aimX = shotX
+    p.cmd.aimZ = goalZ
     p.cmd.mx = 0
     p.cmd.mz = 0
     p.pressed.kick = true
@@ -240,7 +245,7 @@ export function botRoster(count, rating) {
     const [name, color] = palette[i % palette.length]
     bots.push({
       id: `bot-${i + 1}`,
-      name,
+      name: i < palette.length ? name : `${name} ${Math.floor(i / palette.length) + 1}`,
       rating: Math.round(rating),
       color,
       bot: true,
