@@ -491,11 +491,19 @@ function handleButtons(match, p) {
     const shot = shotPlan(match, p, speed, aimed)
     releaseBall(match, p, shot.speed, shot.lift, false, aimed)
   } else if (p.pressed.pass && hasBall(match, p) && p.spinning <= 0) {
-    const aimed = Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)
-    const mate = aimed ? null : aimAtTeammate(match, p)
-    if (mate) p.yaw = Math.atan2(mate.x - p.x, mate.z - p.z)
-    const shot = aimed ? shotPlan(match, p, PASS_SPEED, true) : { speed: PASS_SPEED, lift: PASS_LIFT }
-    releaseBall(match, p, shot.speed, shot.lift, true, aimed)
+    if (Number.isFinite(p.cmd.aim)) p.yaw = p.cmd.aim
+    const mate = aimAtTeammate(match, p)
+    if (mate) {
+      p.yaw = Math.atan2(mate.x - p.x, mate.z - p.z)
+      p.cmd.aimX = mate.x
+      p.cmd.aimZ = mate.z
+      const shot = shotPlan(match, p, PASS_SPEED, true)
+      releaseBall(match, p, shot.speed, shot.lift, true, true)
+    } else {
+      const aimed = Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)
+      const shot = aimed ? shotPlan(match, p, PASS_SPEED, true) : { speed: PASS_SPEED, lift: PASS_LIFT }
+      releaseBall(match, p, shot.speed, shot.lift, true, aimed)
+    }
   }
 }
 
@@ -590,7 +598,7 @@ export function integrateMover(p, dt, match) {
     const speed = p.sprinting ? (ballOwned ? SPRINT_BALL : SPRINT) : WALK
     const sens = clamp(p.cmd.sens || 1, 0.4, 1.3)
     const targetYaw = Math.atan2(mx, mz)
-    const turn = (ballOwned ? 16 : 12) * sens
+    const turn = (ballOwned ? 22 : 18) * sens
     p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-turn * dt))
     const tvx = mx * speed
     const tvz = mz * speed
@@ -690,7 +698,7 @@ function integrateBall(match, dt) {
     if (Math.abs(ball.vy) < 0.45) ball.vy = 0
     const spd = hypot(ball.vx, ball.vz)
     if (spd > 0) {
-      const ns = Math.max(0, spd - 1.05 * dt)
+      const ns = Math.max(0, spd - 1.8 * dt)
       ball.vx = (ball.vx / spd) * ns
       ball.vz = (ball.vz / spd) * ns
     }
@@ -801,7 +809,7 @@ function tryPickup(match) {
   const ball = match.ball
   if (ball.owner || ball.grabLock > 0 || match.phase !== 'play') return
   const spd = hypot(ball.vx, ball.vz)
-  if (spd > 3 || ball.y > 0.22) return
+  if (spd > 5.4 || ball.y > 0.28) return
   let best = null
   let bestD = PICKUP_R
   for (const p of match.players) {
@@ -845,7 +853,7 @@ function detectSlides(match, events) {
     const fz = p.z + Math.cos(p.slideYaw) * 0.16
     for (const other of match.players) {
       if (other === p || other.team === p.team) continue
-      if (hypot(fx - other.x, fz - other.z) > 0.36) continue
+      if (hypot(fx - other.x, fz - other.z) > 0.5) continue
       const has = ball.owner === other.id
       if (has && (ballProtected(other) || p.notedDodge)) {
         if (!p.notedDodge) {

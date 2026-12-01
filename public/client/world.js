@@ -716,7 +716,7 @@ export async function createWorld(canvas) {
           view.z = p.z
           view.yaw = p.yaw
         } else {
-          const posed = poseAt(p.id, now - 100)
+          const posed = poseAt(p.id, now - 60)
           if (posed && document.visibilityState !== 'hidden') {
             view.x = posed.x
             view.z = posed.z

@@ -471,7 +471,7 @@ export function createHub(db) {
   let netTick = 0
   async function tick() {
     netTick++
-    const sendSnap = netTick % 3 === 0
+    const sendSnap = netTick % 2 === 0
     for (const [key, list] of queues) {
       if (!key.endsWith(':q') || !list.length) continue
       const [mode, minutes, goalies] = key.split(':')

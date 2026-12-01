@@ -138,6 +138,13 @@ export function driveBots(match) {
     if (ball.owner) {
       const carrier = match.players.find((q) => q.id === ball.owner)
       if (carrier && carrier.team !== p.team) {
+        const ownZ = -dir * (match.length / 2 - 0.9)
+        const guard = guardBot(match, p.team, pressId)
+        if (guard && p.id === guard.id) {
+          const tx = clamp(carrier.x * 0.4, -Math.max(0.4, match.goalW), Math.max(0.4, match.goalW))
+          moveToward(p, tx, ownZ, profile.move)
+          continue
+        }
         if (p.id === pressId) {
           const dist = moveToward(p, carrier.x, carrier.z, profile.move)
           p.cmd.sprint = dist > profile.sprintAt && p.stamina > profile.sprintMin
@@ -221,6 +228,15 @@ function driveCarrier(match, p, profile, goalZ, dir) {
   }
   const dist = moveToward(p, shotX, goalZ, profile.move)
   p.cmd.sprint = dist > profile.sprintAt && p.stamina > profile.sprintMin
+}
+
+function guardBot(match, team, skipId) {
+  let best = null
+  for (const p of match.players) {
+    if (!p.bot || p.team !== team || p.id === skipId) continue
+    if (!best || (team === 'A' ? p.z < best.z : p.z > best.z)) best = p
+  }
+  return best
 }
 
 function defenderNear(match, p, radius) {

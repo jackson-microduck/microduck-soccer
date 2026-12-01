@@ -1849,7 +1849,7 @@ function lobbyCard() {
     return box
   }
   if (state.room) return roomCard(box)
-  box.append(p('Play vs Bots fills the other side with computer ducks. Every match counts. A private room can invite friends or your club. Join a room code from the home screen.'))
+  box.append(p('Play vs Bots fills the other side with computer ducks. Every match counts. Pass finds a teammate. Shoot is the harder kick.'))
   box.append(h('h3', 'Mode'))
   const modes = document.createElement('div')
   modes.className = 'modes'
@@ -2372,6 +2372,7 @@ function buildPad() {
     : phone
     ? [
         hasBall ? ['kick', 'Shoot'] : ['slide', 'Tackle'],
+        ...(hasBall ? [['pass', 'Pass']] : []),
         ['spin', 'Spin'],
       ]
     : [
@@ -2558,7 +2559,7 @@ function flushInput() {
   const buttons = stick.kick || stick.pass || stick.slide || stick.spin || stick.dive || stick.emoteId
   const moving = stick.mx !== 0 || stick.mz !== 0 || stick.sprint
   world?.setInput({ mx: stick.mx, mz: stick.mz, sprint: stick.sprint })
-  if (body === sent && !buttons && now - (flushInput.at || 0) < (moving ? 32 : 200)) return
+  if (body === sent && !buttons && now - (flushInput.at || 0) < (moving ? 16 : 120)) return
   sent = body
   flushInput.at = now
   const msg = { t: 'in', seq: (flushInput.seq = (flushInput.seq || 0) + 1), ...stick }
