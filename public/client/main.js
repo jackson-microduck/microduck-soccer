@@ -183,11 +183,11 @@ function onNet(msg) {
     const stay = state.screen === 'club' && msg.clubId && !msg.versus
     if (!stay) state.screen = 'lobby'
     state.error = ''
-    if (state.pendingNote) {
+    if (state.pendingNote?.payload?.roomCode && state.pendingNote.payload.roomCode === msg.code) {
       const note = state.pendingNote
       state.pendingNote = null
       api(`/api/notifications/${note.id}/respond`, { action: 'accept' }).then(refreshNotes).catch(() => {})
-    }
+    } else state.pendingNote = null
     render()
     return
   }
@@ -205,7 +205,12 @@ function onNet(msg) {
   if (msg.t === 'dm') {
     const pop = document.getElementById('dm')
     if (pop && pop.dataset.who === String(msg.fromId)) appendDm({ from_id: msg.fromId, body: msg.text, created_at: msg.at })
-    else toast(`${msg.name}: ${msg.text}`)
+    else {
+      state.dmUnread = (state.dmUnread || 0) + 1
+      state.lastDm = msg
+      toast(`${msg.name}: ${msg.text}`)
+      if (state.screen === 'home') render()
+    }
     return
   }
   if (msg.t === 'feedback-reply') {
@@ -331,6 +336,7 @@ function logoFor(src, letter, color) {
 }
 
 function render() {
+  if (state.screen !== 'home') closePlayers()
   document.body.classList.toggle('playing', state.screen === 'match')
   paintPartyDock()
   if (state.screen === 'match') {
@@ -342,7 +348,7 @@ function render() {
   if (slot) {
     stage.className = 'stage-hero'
     slot.appendChild(stage)
-    world?.resize()
+    requestAnimationFrame(() => world?.resize())
   }
 }
 
@@ -526,6 +532,13 @@ function homeCard() {
   wrap.className = 'layout'
   const hero = card()
   hero.append(h('h2', `Hey ${state.me.username}`))
+  if (state.dmUnread) {
+    hero.append(button(`${state.dmUnread} new message${state.dmUnread === 1 ? '' : 's'}`, 'primary', () => {
+      state.dmUnread = 0
+      if (state.lastDm) openDm({ id: state.lastDm.fromId, username: state.lastDm.name })
+    }))
+  }
+  if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play vs bots. The ball sticks to your feet. Slide to take it.'))
   hero.append(p('Play a match against computer ducks, or open a room for your friends and club. The ball sticks when you take it. Slide to steal it. Spin to slip a tackle.'))
   const slot = document.createElement('div')
   slot.id = 'hero-slot'
@@ -583,7 +596,7 @@ function homeCard() {
   const note = document.createElement('textarea')
   note.maxLength = 500
   note.placeholder = 'Map bugs or anything else'
-  feedback.append(note, button('Send', 'primary', async () => {
+  feedback.append(note, button('Send feedback', 'primary', async () => {
     try {
       await api('/api/feedback', { text: note.value })
       note.value = ''
@@ -618,6 +631,7 @@ async function openDm(player) {
     pop.id = 'dm'
     document.body.append(pop)
   }
+  state.dmUnread = 0
   pop.dataset.who = String(player.id)
   pop.replaceChildren()
   const title = document.createElement('b')
@@ -639,7 +653,7 @@ async function openDm(player) {
     } catch (err) { toast(err.message) }
   }
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendDm() })
-  pop.append(title, log, input, button('Send', 'primary', sendDm), button('Close', 'ghost', () => pop.remove()))
+  pop.append(title, log, input, button('Send message', 'primary', sendDm), button('Close', 'ghost', () => pop.remove()))
   try {
     const data = await api(`/api/messages/${player.id}`)
     for (const line of data.messages || []) appendDm(line)
@@ -681,15 +695,20 @@ let playersTimer = null
 function closePlayers() {
   clearInterval(playersTimer)
   playersTimer = null
+  state.playerCache = null
   document.getElementById('players-panel')?.remove()
 }
 async function paintPlayers() {
   const list = document.querySelector('#players-panel .players-list')
   if (!list || !state.me) return
   try {
-    const data = await api('/api/players/all')
+    if (!state.playerCache) {
+      const data = await api('/api/players/all')
+      state.playerCache = data.players || []
+    }
     if (!document.getElementById('players-panel')) return
-    const players = data.players || []
+    const q = (state.playerQuery || '').trim().toLowerCase()
+    const players = state.playerCache.filter((player) => !q || player.username.toLowerCase().includes(q))
     list.replaceChildren()
     if (!players.length) {
       list.append(p('No players yet.', 'muted'))
@@ -724,17 +743,25 @@ function openPlayers() {
   pop.id = 'players-panel'
   const head = document.createElement('div')
   head.className = 'players-head'
+  const filter = document.createElement('input')
+  filter.placeholder = 'Find a player'
+  filter.addEventListener('input', () => { state.playerQuery = filter.value; paintPlayers() })
   head.append(h('h3', 'Players'), button('Close', 'ghost', closePlayers))
+  pop.append(filter)
   const list = document.createElement('div')
   list.className = 'players-list'
   pop.append(head, list)
   document.body.append(pop)
   paintPlayers()
-  playersTimer = setInterval(paintPlayers, 3000)
+  playersTimer = setInterval(() => { state.playerCache = null; paintPlayers() }, 3000)
 }
 
 function openPlayer(player) {
-  if (!player || player.id === state.me?.id) return
+  if (!player) return
+  if (Number(player.id) === Number(state.me?.id)) {
+    toast('That is you')
+    return
+  }
   let pop = document.getElementById('player-menu')
   if (!pop) {
     pop = document.createElement('div')
@@ -829,8 +856,8 @@ function partyChat() {
 }
 
 function activeChat() {
-  if (state.party?.id && !state.party.clubId) return state.party
   if (state.screen === 'club' && state.clubParty?.id) return state.clubParty
+  if (state.party?.id && !state.party.clubId) return state.party
   return null
 }
 
@@ -886,7 +913,7 @@ function paintPartyDock() {
     if (e.key !== 'Enter') return
     const text = inputEl.value.trim()
     if (!text) return
-    send({ t: 'party-say', text })
+    send({ t: 'party-say', text, club: !!chat.clubId })
     inputEl.value = ''
   })
   panel.append(title, log, inputEl)
@@ -897,6 +924,7 @@ function paintPartyDock() {
 
 function partyCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Party'))
   const party = state.party
   if (!party?.id) {
@@ -932,7 +960,12 @@ function partyCard() {
   }
   box.append(h('h3', 'Invite friends'))
   const friends = state.friends?.list || []
-  if (!friends.length) box.append(p('No friends yet. Search for a player above.', 'muted'))
+  const waiting = (state.notes || []).filter((note) => note.kind === 'party_invite')
+  if (waiting.length) {
+    box.append(h('h3', 'Party invites'))
+    for (const note of waiting) box.append(noteCard(note))
+  }
+  if (!friends.length) box.append(p('No friends yet. Add people from Friends, then invite them here.', 'muted'))
   for (const friend of friends) {
     if (party?.members?.some((member) => member.id === friend.id)) continue
     box.append(button(`Invite ${shown(friend.id, friend.username)}`, 'ghost', () => {
@@ -1328,6 +1361,7 @@ function clubList(title, rows, empty) {
 
 function clubCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Clubs'))
   box.append(p('You can own up to 8 clubs and join as many as you like. The active club is the one invites, the logo, and club matches use.'))
   box.append(clubList('Clubs I own', state.owned, 'You do not own a club yet.'))
@@ -1502,6 +1536,7 @@ async function loadFriends() {
 
 function friendsCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Friends'))
   box.append(p('Search any player, or leave it blank to see friends you have played with.'))
   box.append(button(state.friendPick ? 'Cancel' : 'Invite to Match', 'ghost', () => {
@@ -1718,6 +1753,7 @@ function rankRow(place, title, meta, mine) {
 
 function ranksCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Ranks'))
   box.append(p('Rank comes from total goals and never resets. Bots stay off both lists. Club ranks still use wins, then goal difference.'))
   if (!state.ranks || state.ranks.status === 'loading') {
@@ -1938,11 +1974,11 @@ function roomCard(box) {
     name.textContent = `${shown(player.id, player.name)}${Number(player.id) === Number(room.hostId) ? ' · host' : ''}${player.side === 'A' ? ' · home' : ''}${player.side === 'B' ? ' · away' : ''}${clubRoom && player.ready ? ' · ready' : ''}`
     const meta = document.createElement('span')
     meta.className = 'muted'
-    meta.textContent = `${player.rank || 'Hatchling'} · ${player.rating}`
+    meta.textContent = `${player.rank || 'Hatchling'} · ${player.goals || 0} goals`
     row.append(name, meta)
     list.append(row)
   }
-  box.append(list)
+  box.append(chatBox(), list)
   const me = room.players.find((p) => p.id === state.me.id)
   if (room.clubId && mine && !room.versus) box.append(invitePicker(room))
   const actions = document.createElement('div')
@@ -2130,7 +2166,7 @@ function maybeTips() {
   const tip = document.createElement('div')
   tip.id = 'tips'
   tip.textContent = state.scheme === 'phone'
-    ? 'Drag the left side to run. Shoot or Tackle, Spin, and Sprint are on the right.'
+    ? 'Drag the left side to run. Shoot, then drag down for power. Tackle when you do not have the ball.'
     : 'Move the mouse to turn while you run. With the ball: left click shoots, right click spins. Without it: left click tackles, hold right click to spin.'
   matchEl.append(tip)
   setTimeout(() => {
@@ -2232,7 +2268,7 @@ function paintCharge() {
 }
 function startCharge(y) {
   if (!hasOwnBall()) return false
-  charge = { y, t: performance.now(), power: 1, moved: 0 }
+  charge = { y, t: performance.now(), power: 0, moved: 0 }
   paintCharge()
   return true
 }
@@ -2240,8 +2276,10 @@ function dragCharge(y) {
   if (!charge) return
   const down = y - charge.y
   charge.moved = Math.max(charge.moved, down)
-  charge.power = Math.max(0, Math.min(1, 1 - Math.max(0, down) / 140))
+  charge.power = Math.max(0, Math.min(1, Math.max(0, down) / 140))
   paintCharge()
+  const hint = document.getElementById('power-hint')
+  if (hint) hint.textContent = `${Math.round(charge.power * 100)}% · release to kick`
 }
 function fireCharge() {
   if (!charge) return
@@ -2258,7 +2296,7 @@ function readPad() {
   let x = 0
   let y = 0
   for (const pad of pads) {
-    if (!pad) continue
+    if (!pad || pad.connected === false) continue
     x = pad.axes?.[0] || 0
     y = pad.axes?.[1] || 0
     break
@@ -2506,11 +2544,10 @@ function helpNode() {
     'Move with W A S D or the arrow keys. Move the mouse to turn while you run. The camera stays where you aim.',
     'With the ball, left click shoots and right click spins the dribble. Without the ball, left click slide tackles and holding right click spins you in place.',
     'Sprint: hold Shift. The stamina bar drains, then refills when you let go. Sprinting with the ball is slower than sprinting without it.',
-    'Kick: K or Space. Pass: J. When you are the goalie and you have the ball, the power bar slides. Press Enter to lock it and shoot.',
+    'Kick: hold K, Space, or left click, then drag down for power. A quick tap is a full kick. Pass: J.',
     'Slide tackle: C or E. If you miss, you are stunned briefly and the move goes on cooldown.',
     'Dribble spin: P. During the spin, and for a moment after, nobody can take the ball. A slide into it misses and stuns. It has a cooldown.',
-    'Goalie dive (3v3 only): G. Dive to catch a shot.',
-    'After a goal, the scoring side celebrates for 5 seconds: 1 spin, 2 quack, 3 head bob, 4 sit and stand, 5 roller glide.',
+    'After a goal, the scoring side celebrates for 8 seconds. Use Spin and Quack.',
   ]) {
     const li = document.createElement('li')
     li.textContent = line
@@ -2521,8 +2558,7 @@ function helpNode() {
   const touchList = document.createElement('ul')
   for (const line of [
     'Touch the left half. A joystick appears under your thumb and hides when you let go. Push it all the way to sprint.',
-    'Shoot when you have the ball, Tackle when you do not. Spin dodges. As goalie with the ball, tap Stop when the power bar is where you want it.',
-    'In 3v3 the goalie gets Dive instead of an extra button piled on the screen.',
+    'Shoot when you have the ball, then drag down for power. A quick tap is a full kick. Tackle when you do not. Spin dodges. Push the stick all the way to sprint.',
     'After a goal the pad swaps to Spin, Quack, Bob, Sit, and Glide for the scoring team. The other team waits.',
   ]) {
     const li = document.createElement('li')
@@ -2554,6 +2590,8 @@ function openHelp(host) {
 function setupInput() {
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return
+    const tag = e.target?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return
     keys.add(e.code)
     if (state.screen !== 'match') return
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
@@ -2600,6 +2638,10 @@ function setupInput() {
     joy.id = null
     stick.classList.remove('live')
     placeKnob(0, 0, 0)
+    look.drag = false
+    look.held = false
+    look.id = null
+    world?.setLookDrag(false)
     flushInput()
   }
   const onLeftThumb = (e) => {
@@ -2678,7 +2720,7 @@ function setupInput() {
   window.addEventListener('pointercancel', onThumbEnd)
   matchEl.addEventListener('mousemove', (e) => {
     if (state.screen !== 'match' || state.scheme === 'phone') return
-    if (!e.movementX) return
+    if (!e.movementX || charge) return
     world?.addAim(-e.movementX * 0.0035)
   })
   matchEl.addEventListener('contextmenu', (e) => {
@@ -2918,6 +2960,7 @@ function showAdmin() {
 }
 
 async function boot() {
+  render()
   setupInput()
   syncTouch()
   const canvas = document.createElement('canvas')

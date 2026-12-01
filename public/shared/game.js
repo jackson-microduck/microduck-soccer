@@ -282,7 +282,9 @@ function placeKickoff(match, team) {
   match.kickoffTeam = team
   for (const side of ['A', 'B']) {
     const group = match.players.filter((p) => p.team === side)
-    const layout = spotsFor(match, side)
+    const zScale = Math.min(1.8, Math.max(0.9, match.length / 8.6))
+    const xScale = Math.min(1.8, Math.max(0.9, match.width / 5.2))
+    const layout = spotsFor(match, side).map((s) => ({ x: s.x * xScale, z: s.z * zScale }))
     const keeper = group.find((p) => p.goalie)
     const others = group.filter((p) => p !== keeper)
     const open = layout.filter((s) => !s.goalie)
@@ -344,8 +346,17 @@ export function setInput(match, id, msg) {
   const aimX = Number(msg.aimX)
   const aimZ = Number(msg.aimZ)
   if (Number.isFinite(aimX) && Number.isFinite(aimZ)) {
-    p.cmd.aimX = aimX
-    p.cmd.aimZ = aimZ
+    const dx = aimX - p.x
+    const dz = aimZ - p.z
+    const dist = Math.hypot(dx, dz)
+    const face = Number.isFinite(aim) ? aim : p.yaw
+    const want = Math.atan2(dx, dz)
+    let diff = ((want - face + Math.PI) % (Math.PI * 2)) - Math.PI
+    if (diff < -Math.PI) diff += Math.PI * 2
+    if (dist < 24 && Math.abs(diff) < 1.35) {
+      p.cmd.aimX = aimX
+      p.cmd.aimZ = aimZ
+    }
   }
   const power = Number(msg.power)
   if (Number.isFinite(power)) p.cmd.power = clamp(power, 0, 1)
@@ -402,9 +413,9 @@ function releaseBall(match, p, speed, lift, pass, exact) {
     ball.x = p.x + dx * (DRIBBLE + 0.05)
     ball.z = p.z + dz * (DRIBBLE + 0.05)
   }
-  const len = Math.hypot(dx, dz) || 1
-  dx /= len
-  dz /= len
+  const dist = Math.hypot(dx, dz) || 1
+  dx /= dist
+  dz /= dist
   ball.owner = null
   if (aimedPoint) {
     ball.x += dx * 0.05
@@ -416,7 +427,7 @@ function releaseBall(match, p, speed, lift, pass, exact) {
   p.yaw = Math.atan2(dx, dz)
   ball.vy = lift
   ball.grabLock = 0.32
-  p.pickupLock = 0.42
+  p.pickupLock = Math.max(0.55, Math.min(1.8, dist / Math.max(2.2, speed)))
   p.kickT = 0.38
   p.anim = 'kick'
   p.animT = 0
@@ -476,20 +487,29 @@ function handleButtons(match, p) {
     else nudgeTowardGoal(match, p)
     const pow = Number.isFinite(p.cmd.power) ? clamp(p.cmd.power, 0, 1) : 1
     const speed = PASS_SPEED + (KICK_SPEED - PASS_SPEED) * pow
-    let lift = KICK_LIFT
-    if (aimed && Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)) {
-      const dist = Math.hypot(p.cmd.aimX - match.ball.x, p.cmd.aimZ - match.ball.z)
-      const t = Math.max(0.22, Math.min(1.35, dist / Math.max(2.4, speed)))
-      lift = Math.max(0.25, Math.min(4.2, (0.1 - (BALL_R + 0.02) + 0.5 * 9.8 * t * t) / t))
-    }
+    const lift = shotLift(match, p, speed, aimed)
     releaseBall(match, p, speed, lift, false, aimed)
   } else if (p.pressed.pass && hasBall(match, p) && p.spinning <= 0) {
-    const mate = aimAtTeammate(match, p)
-    if (mate) {
-      p.yaw = Math.atan2(mate.x - p.x, mate.z - p.z)
-    }
-    releaseBall(match, p, PASS_SPEED, PASS_LIFT, true)
+    const aimed = Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ)
+    const mate = aimed ? null : aimAtTeammate(match, p)
+    if (mate) p.yaw = Math.atan2(mate.x - p.x, mate.z - p.z)
+    const lift = aimed ? shotLift(match, p, PASS_SPEED, true) : PASS_LIFT
+    releaseBall(match, p, PASS_SPEED, lift, true, aimed)
   }
+}
+
+function shotLift(match, p, speed, aimed) {
+  if (!aimed || !Number.isFinite(p.cmd.aimX) || !Number.isFinite(p.cmd.aimZ)) return KICK_LIFT
+  const dist = Math.hypot(p.cmd.aimX - match.ball.x, p.cmd.aimZ - match.ball.z)
+  const y0 = BALL_R + 0.02
+  const y1 = 0.09
+  let t = Math.max(0.12, dist / Math.max(2.2, speed))
+  let lift = (y1 - y0 + 0.5 * 9.8 * t * t) / t
+  if (y0 + (lift * lift) / (2 * 9.8) > 1.05) {
+    t = Math.min(t, 0.82)
+    lift = (y1 - y0 + 0.5 * 9.8 * t * t) / t
+  }
+  return Math.max(0.15, lift)
 }
 
 export function integrateMover(p, dt, match) {
@@ -542,13 +562,15 @@ export function integrateMover(p, dt, match) {
     }
     p.sprinting = false
     p.stamina = Math.min(STAMINA_MAX, p.stamina + STAMINA_REGEN * dt * 0.35)
-  } else if (frozen || (mx === 0 && mz === 0)) {
-    const sens = clamp(p.cmd.sens || 1, 0.4, 1.3)
-    const stop = Math.min(1, 12 * sens * dt)
-    p.vx += (0 - p.vx) * stop
-    p.vz += (0 - p.vz) * stop
+  } else if (mx === 0 && mz === 0) {
+    p.vx = 0
+    p.vz = 0
     p.sprinting = false
     if (!frozen) p.stamina = Math.min(STAMINA_MAX, p.stamina + STAMINA_REGEN * dt)
+  } else if (frozen) {
+    p.vx = 0
+    p.vz = 0
+    p.sprinting = false
   } else {
     const want = !!p.cmd.sprint && match.phase === 'play'
     const startOk = p.sprinting || p.stamina >= STAMINA_MIN_START

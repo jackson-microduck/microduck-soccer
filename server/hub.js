@@ -210,6 +210,7 @@ export function createHub(db) {
         rating: p.rating,
         color: p.color,
         rank: rankFor(p.careerGoals || 0),
+        goals: p.careerGoals || 0,
         goalie: !!p.wantGoalie,
         ready: !!p.ready || sameId(p.id, room.hostId),
         side: p.side || null,
@@ -775,7 +776,7 @@ export function createHub(db) {
         return fail(conn, 'Invite a friend to play with bots.')
       } else if (style === 'same' && (room.players.length < 1 || room.players.length > 5)) {
         return fail(conn, 'One team can have up to 5.')
-      } else if (!style && room.players.length < 2) {
+      } else if (!style && room.players.length < 2 && !room.practice) {
         return fail(conn, 'Need at least 2 players.')
       }
       const conns = []
@@ -787,13 +788,16 @@ export function createHub(db) {
       const sides = room.versus ? new Map(room.players.map((p) => [p.id, p.side || 'A'])) : null
       let mode = room.mode
       if (!style && room.versus) mode = modeForSide(Math.max(home, away))
-      else if (!style) mode = modeForSide(Math.ceil(room.players.length / 2))
+      else if (!style && room.practice) {
+        const per = Math.max(MODES[room.mode]?.perTeam || 1, Math.ceil(room.players.length / 2))
+        mode = modeForSide(per)
+      } else if (!style) mode = modeForSide(Math.ceil(room.players.length / 2))
       const live = await beginMatch(conns, {
         mode,
         minutes: room.minutes,
         clubName: room.versus ? null : room.clubName,
         clubLogo: room.clubLogo,
-        fill: false,
+        fill: !!(room.practice && !style),
         botStyle: style,
         botMatch: !!style,
         difficulty: BOT_DIFFICULTIES.includes(msg.difficulty) ? msg.difficulty : 'medium',
@@ -845,8 +849,8 @@ export function createHub(db) {
         return
       }
       const room = conn.roomCode && rooms.get(conn.roomCode)
-      if (!room || !room.clubId || room.started) return
-      const channel = `c${room.clubId}`
+      if (!room || room.started) return
+      const channel = room.clubId ? `c${room.clubId}` : `room-${room.code}`
       await saveChat(channel, conn.user, text)
       room.chat = await loadChat(channel)
       mirrorClubChat(channel, room.chat)
@@ -857,7 +861,7 @@ export function createHub(db) {
       if (!text) return
       if (conn.chatAt && Date.now() - conn.chatAt < 700) return
       conn.chatAt = Date.now()
-      const party = parties.get(conn.partyId) || parties.get(conn.clubPartyId)
+      const party = msg.club ? parties.get(conn.clubPartyId) : (parties.get(conn.partyId) || parties.get(conn.clubPartyId))
       if (!party) return fail(conn, 'Join a club or party before chatting.')
       if (party.clubId && conn.clubPartyId !== party.id) return fail(conn, 'Club chat is only for club members.')
       if (!party.clubId && conn.partyId !== party.id) return fail(conn, 'Party chat is only for party members.')
@@ -975,6 +979,11 @@ export function createHub(db) {
     if (msg.t === 'party-join') {
       const party = parties.get(String(msg.id))
       if (!party) return fail(conn, 'That party is gone.')
+      const invited = await db.prepare(`SELECT payload FROM notifications WHERE user_id = ? AND kind = ? AND status = ?`).all(Number(conn.user.id), 'party_invite', 'pending')
+      const allowed = party.members.has(Number(conn.user.id)) || invited.some((row) => {
+        try { return JSON.parse(row.payload).partyId === party.id } catch { return false }
+      })
+      if (!allowed) return fail(conn, 'That invite is not for you.')
       party.members.add(Number(conn.user.id))
       conn.partyId = party.id
       if (!party.chat?.length) party.chat = await loadChat(party.id)

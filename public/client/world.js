@@ -370,7 +370,7 @@ function buildField(length, width, goalW, goalH, simple) {
   }
   addWall(thick, wallH, length, -hw - thick / 2, wallH / 2, 0)
   addWall(thick, wallH, length, hw + thick / 2, wallH / 2, 0)
-  const gap = goalW + 0.06
+  const gap = goalW
   const span = (width + thick * 2 - gap) / 2
   for (const sign of [-1, 1]) {
     const zWall = sign * (hl + thick / 2)
@@ -493,6 +493,7 @@ export async function createWorld(canvas) {
     new THREE.SphereGeometry(0.078, simple ? 12 : 20, simple ? 10 : 14),
     new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }),
   )
+  if (!phoneScreen()) ball.castShadow = true
   scene.add(ball)
   const ballShadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.09, 16),
@@ -518,26 +519,35 @@ export async function createWorld(canvas) {
   const history = new Map()
   function remember(id, x, z, yaw, t) {
     const buf = history.get(id) || []
-    const last = buf[buf.length - 1]
-    if (last && t + 40 < last.t) return
-    buf.push({ t, x, z, yaw })
-    if (buf.length > 8) buf.shift()
+    let i = buf.length
+    while (i > 0 && buf[i - 1].t > t) i -= 1
+    if (i < buf.length && Math.abs(buf[i].t - t) < 12) return
+    buf.splice(i, 0, { t, x, z, yaw })
+    if (buf.length > 10) buf.shift()
     history.set(id, buf)
   }
   function poseAt(id, time) {
     const buf = history.get(id)
     if (!buf?.length) return null
-    if (time <= buf[0].t) return buf[0]
     const last = buf[buf.length - 1]
+    const prev = buf.length > 1 ? buf[buf.length - 2] : null
+    const mix = (a, b, u) => {
+      let dy = ((b.yaw - a.yaw + Math.PI) % (Math.PI * 2)) - Math.PI
+      if (dy < -Math.PI) dy += Math.PI * 2
+      return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, yaw: a.yaw + dy * u }
+    }
+    if (prev && Math.hypot(last.x - prev.x, last.z - prev.z) > 1.2 && time - prev.t < 450) {
+      return mix(prev, last, Math.min(1, Math.max(0, (time - prev.t) / 450)))
+    }
+    if (time <= buf[0].t) return buf[0]
     if (time >= last.t) return last
     let i = 1
     while (i < buf.length && buf[i].t < time) i += 1
     const a = buf[i - 1]
     const b = buf[i]
-    const u = (time - a.t) / Math.max(1, b.t - a.t)
-    let dy = ((b.yaw - a.yaw + Math.PI) % (Math.PI * 2)) - Math.PI
-    if (dy < -Math.PI) dy += Math.PI * 2
-    return { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u, yaw: a.yaw + dy * u }
+    const jump = Math.hypot(b.x - a.x, b.z - a.z)
+    const u = jump > 1.2 ? Math.min(1, (time - a.t) / 450) : (time - a.t) / Math.max(1, b.t - a.t)
+    return mix(a, b, u)
   }
   let ballTrail = null
   let dragging = false
@@ -591,6 +601,7 @@ export async function createWorld(canvas) {
     if (!duck) {
       duck = buildDuck(geoms, kin, p.color || '#ff6a1a', p.team || 'A', p.name || 'Duck', !!p.goalie, simple)
       ducks.set(p.id, duck)
+      if (!phoneScreen()) duck.root.traverse((obj) => { if (obj.isMesh) obj.castShadow = true })
       scene.add(duck.root)
       shown.set(p.id, { x: p.x, z: p.z, yaw: p.yaw })
     }
@@ -680,11 +691,11 @@ export async function createWorld(canvas) {
         }
         const view = shown.get(p.id)
         const mine = p.id === meId
-        const usePred = mine && pred && snap.phase === 'play' && ['idle', 'walk', 'sprint'].includes(p.anim)
+        const usePred = mine && pred && !me.stun && snap.phase === 'play' && ['idle', 'walk', 'sprint'].includes(p.anim)
         if (usePred) {
           const gap = Math.hypot(pred.x - me.x, pred.z - me.z)
-          if (gap > 0.45) {
-            const k = gap > 2 ? 3.2 : 7
+          if (gap > 0.08) {
+            const k = gap > 2 ? 3.2 : 10
             pred.x = damp(pred.x, me.x, k, dt)
             pred.z = damp(pred.z, me.z, k, dt)
             pred.yaw = dampAngle(pred.yaw, me.yaw, k, dt)
@@ -706,6 +717,7 @@ export async function createWorld(canvas) {
             view.x = posed.x
             view.z = posed.z
             view.yaw = posed.yaw
+            if (mine && snap.ball?.owner === meId) view.yaw = aimYaw
             duck.root.position.set(view.x, 0, view.z)
             duck.apply(p.anim || 'idle', p.animT || demoT, view.yaw)
             if (duck.blades) duck.blades.visible = p.anim === 'spin' && snap.ball.owner !== p.id
@@ -723,6 +735,7 @@ export async function createWorld(canvas) {
             view.yaw = dampAngle(view.yaw, p.yaw, 16, dt)
           }
         }
+        if (mine && snap.ball?.owner === meId) view.yaw = aimYaw
         duck.root.position.set(view.x, 0, view.z)
         duck.apply(p.anim || 'idle', p.animT || demoT, view.yaw)
         if (duck.blades) duck.blades.visible = p.anim === 'spin' && snap.ball.owner !== p.id
@@ -866,9 +879,9 @@ export async function createWorld(canvas) {
           ? { ax: next.ball.x, ay: next.ball.y, az: next.ball.z, at: nowT, bx: next.ball.x, by: next.ball.y, bz: next.ball.z, bt: nowT }
           : { ax: ballTrail.bx, ay: ballTrail.by, az: ballTrail.bz, at: ballTrail.bt, bx: next.ball.x, by: next.ball.y, bz: next.ball.z, bt: nowT }
         if (released) {
-          ballShown.x = next.ball.x
-          ballShown.y = next.ball.y
-          ballShown.z = next.ball.z
+          ballTrail.ax = ballShown.x
+          ballTrail.ay = ballShown.y
+          ballTrail.az = ballShown.z
         }
       }
       const me = next.players.find((p) => p.id === meId)

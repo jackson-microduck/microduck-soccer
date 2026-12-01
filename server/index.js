@@ -88,7 +88,11 @@ export async function start(opts = {}) {
     : process.env.DATABASE_URL
       ? await openPostgres(process.env.DATABASE_URL)
       : openDatabase(path.join(root, 'data', 'league.sqlite'))
-  if (db.driver === 'postgres') await db.exec(SCHEMA)
+  if (db.driver === 'postgres') {
+    await db.exec(SCHEMA)
+    await db.exec('ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_id INTEGER')
+    await db.exec('ALTER TABLE feedback_replies ADD COLUMN IF NOT EXISTS user_id INTEGER')
+  }
   const app = express()
   app.set('trust proxy', 1)
   app.use(express.json({ limit: '2mb' }))
@@ -198,6 +202,8 @@ export async function start(opts = {}) {
     if (!verifyPassword(current, user.password_hash)) return res.status(401).json({ error: 'Current password does not match.' })
     if (next.length < 4 || next.length > 72) return res.status(400).json({ error: 'Use a password between 4 and 72 characters.' })
     await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), user.id)
+    const token = readCookie(req, 'md')
+    await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, token || '')
     res.json({ ok: true })
   }))
 
@@ -482,7 +488,7 @@ export async function start(opts = {}) {
     if (!user) return
     const text = String(req.body?.text || '').trim().slice(0, 500)
     if (!text) return res.status(400).json({ error: 'Write a short note first.' })
-    await db.prepare('INSERT INTO feedback (username, text, created_at) VALUES (?, ?, ?)').run(user.username, text, new Date().toISOString())
+    await db.prepare('INSERT INTO feedback (username, text, created_at, user_id) VALUES (?, ?, ?, ?)').run(user.username, text, new Date().toISOString(), user.id)
     res.json({ ok: true })
   }))
 
@@ -518,7 +524,10 @@ export async function start(opts = {}) {
       'INSERT INTO feedback_replies (feedback_id, username, kind, text, seen, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(feedbackId, username, 'staff', text, 0, now)
     const player = await getUserByName(db, username)
-    if (player) hub.deliver(player.id, { t: 'feedback-reply', text, username })
+    if (player) {
+      await db.prepare(`UPDATE feedback_replies SET user_id = ? WHERE username = ? AND kind = ? AND user_id IS NULL`).run(player.id, username, 'staff')
+      hub.deliver(player.id, { t: 'feedback-reply', text, username })
+    }
     res.json({ ok: true })
   }))
 
@@ -526,8 +535,8 @@ export async function start(opts = {}) {
     const user = await requireUser(req, res)
     if (!user) return
     const replies = await db.prepare(
-      'SELECT id, text, created_at FROM feedback_replies WHERE username = ? AND kind = ? AND seen = ? ORDER BY id DESC LIMIT 5',
-    ).all(user.username, 'staff', 0)
+      `SELECT id, text, created_at FROM feedback_replies WHERE kind = ? AND seen = ? AND (user_id = ? OR (user_id IS NULL AND username = ?)) ORDER BY id DESC LIMIT 5`,
+    ).all('staff', 0, user.id, user.username)
     res.json({ replies })
   }))
 
@@ -537,13 +546,14 @@ export async function start(opts = {}) {
     const text = String(req.body?.text || '').trim().slice(0, 80)
     if (!text) return res.status(400).json({ error: 'Pick a reply.' })
     const latest = await db.prepare(
-      'SELECT feedback_id FROM feedback_replies WHERE username = ? AND kind = ? ORDER BY id DESC LIMIT 1',
-    ).get(user.username, 'staff')
+      `SELECT feedback_id FROM feedback_replies WHERE kind = ? AND (user_id = ? OR (user_id IS NULL AND username = ?)) ORDER BY id DESC LIMIT 1`,
+    ).get('staff', user.id, user.username)
     const now = new Date().toISOString()
     await db.prepare(
       'INSERT INTO feedback_replies (feedback_id, username, kind, text, seen, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(latest ? latest.feedback_id : null, user.username, 'player', text, 1, now)
-    await db.prepare('UPDATE feedback_replies SET seen = ? WHERE username = ? AND kind = ? AND seen = ?').run(1, user.username, 'staff', 0)
+    await db.prepare(`UPDATE feedback_replies SET user_id = ? WHERE username = ? AND kind = ? AND user_id IS NULL`).run(user.id, user.username, 'player')
+    await db.prepare(`UPDATE feedback_replies SET seen = ? WHERE kind = ? AND seen = ? AND (user_id = ? OR (user_id IS NULL AND username = ?))`).run(1, 'staff', 0, user.id, user.username)
     res.json({ ok: true })
   }))
 
@@ -553,7 +563,7 @@ export async function start(opts = {}) {
     const other = Number(req.params.id)
     if (!other) return res.status(400).json({ error: 'Pick a player.' })
     const rows = await db.prepare(`SELECT id, from_id, to_id, body, created_at FROM direct_messages
-      WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) ORDER BY id DESC LIMIT 40`).all(user.id, other, other, user.id)
+      WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) ORDER BY id DESC LIMIT 200`).all(user.id, other, other, user.id)
     res.json({ messages: rows.reverse() })
   }))
 
@@ -564,11 +574,14 @@ export async function start(opts = {}) {
     const text = String(req.body?.text || '').trim().slice(0, 200)
     if (!other || other === user.id) return res.status(400).json({ error: 'Pick another player.' })
     if (!text) return res.status(400).json({ error: 'Write a message.' })
+    if (limited(`dm:${user.id}`, 20, 60_000)) return res.status(429).json({ error: 'Slow down a moment.' })
+    const target = await getUserById(db, other)
+    if (!target || target.is_bot) return res.status(404).json({ error: 'No player with that name.' })
     const now = new Date().toISOString()
     await db.prepare('INSERT INTO direct_messages (from_id, to_id, body, created_at) VALUES (?, ?, ?, ?)').run(user.id, other, text, now)
     hub.deliver(other, { t: 'dm', fromId: user.id, name: user.username, text, at: now })
     const rows = await db.prepare(`SELECT id, from_id, to_id, body, created_at FROM direct_messages
-      WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) ORDER BY id DESC LIMIT 40`).all(user.id, other, other, user.id)
+      WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) ORDER BY id DESC LIMIT 200`).all(user.id, other, other, user.id)
     res.json({ messages: rows.reverse() })
   }))
 
@@ -698,7 +711,14 @@ export async function start(opts = {}) {
     if (status === 'accepted') return res.status(400).json({ error: 'You are already friends.' })
     if (status === 'incoming') {
       if (!await acceptFriend(db, user.id, target.id)) return res.status(400).json({ error: 'That friend request is gone.' })
-      await db.prepare(`UPDATE notifications SET status = ? WHERE user_id = ? AND kind = ? AND status = ?`).run('accepted', user.id, 'friend_request', 'pending')
+      const notes = await db.prepare(`SELECT id, payload FROM notifications WHERE user_id = ? AND kind = ? AND status = ?`).all(user.id, 'friend_request', 'pending')
+      for (const note of notes) {
+        let payload = {}
+        try { payload = JSON.parse(note.payload) } catch { payload = {} }
+        if (Number(payload.fromId) === Number(target.id)) {
+          await db.prepare('UPDATE notifications SET status = ? WHERE id = ?').run('accepted', note.id)
+        }
+      }
       return res.json({ ok: true, accepted: true })
     }
     if (status === 'pending') return res.status(400).json({ error: 'That request is already waiting.' })

@@ -193,6 +193,12 @@ function migrate(db) {
     db.exec('ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0')
   }
   if (version < 1) db.exec('PRAGMA user_version = 1')
+  for (const table of ['feedback', 'feedback_replies']) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all()
+    if (info.length && !info.some((col) => col.name === 'user_id')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN user_id INTEGER`)
+    }
+  }
   const clubCols = db.prepare('PRAGMA table_info(clubs)').all().map((col) => col.name)
   for (const col of ['wins', 'losses', 'draws', 'goals_for', 'goals_against']) {
     if (clubCols.length && !clubCols.includes(col)) {
@@ -456,6 +462,8 @@ export async function getNotification(db, id) {
 }
 
 export async function listNotifications(db, userId) {
+  const cutoff = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+  await db.prepare(`UPDATE notifications SET status = 'expired' WHERE user_id = ? AND status = 'pending' AND created_at < ?`).run(userId, cutoff)
   const rows = await db.prepare(
     'SELECT * FROM notifications WHERE user_id = ? AND status = ? ORDER BY id DESC LIMIT 30',
   ).all(userId, 'pending')

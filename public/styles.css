@@ -252,7 +252,7 @@ body.phone .scorebug img { display: none; }
 body.phone .side { font-size: 10px; gap: 2px; }
 body.phone .nums { font-size: 0.72rem; }
 body.phone #clock, body.phone #club-line, body.phone #roster { font-size: 9px; line-height: 1.05; }
-body.phone .stamina { display: none; }
+body.phone .stamina { height: 5px; width: 72px; }
 body.phone #credit { display: none; }
 .side { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 800; }
 .side.away { justify-content: flex-end; }
@@ -698,4 +698,5 @@ body:not(.phone) #pad {
   #staff-note { top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; max-height: 28vh; overflow: auto; }
   #dm { top: 34vh; bottom: auto; left: 8px; right: 8px; width: auto; max-height: 32vh; overflow: auto; }
   #party-dock { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 30vh; overflow: auto; }
+  body.playing #party-dock { top: 64px; bottom: auto; left: auto; right: 8px; width: min(220px, 64vw); max-height: 26vh; }
 }
