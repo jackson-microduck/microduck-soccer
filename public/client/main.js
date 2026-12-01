@@ -231,6 +231,12 @@ function onNet(msg) {
     state.pickerFor = msg.snap?.id || state.pickerFor || ''
     const overlay = document.getElementById('scheme-picker')
     if (overlay && !overlay.classList.contains('hidden')) return
+    if (localStorage.getItem('md-scheme')) {
+      state.pendingStart = null
+      applyScheme(chosenScheme())
+      enterMatch(msg)
+      return
+    }
     showSchemePicker()
     return
   }
@@ -979,6 +985,7 @@ function partyCard() {
 
 function joinCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Join a room'))
   box.append(p('Enter the room code from a friend.'))
   const code = document.createElement('input')
@@ -1040,6 +1047,7 @@ function showPartyPopup(note) {
 
 function settingsCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Account'))
   box.append(p('Your stats, clubs, and friends stay on this account. Usernames stay unique.'))
   const name = document.createElement('input')
@@ -1680,6 +1688,7 @@ async function loadReportNames() {
 
 function reportCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Report'))
   box.append(p('Report a player from a recent match, or tell us about a map problem.'))
   const names = state.reportNames || []
@@ -1813,6 +1822,7 @@ function ranksCard() {
 
 function lobbyCard() {
   const box = card()
+  box.append(button('Back', 'ghost', () => { state.screen = 'home'; render() }))
   box.append(h('h2', 'Match'))
   if (state.queue) {
     const keeper = state.queue.mode === '3v3' ? (state.queue.goalies === false ? ' · no goalies' : ' · goalies') : ''
@@ -1988,12 +1998,12 @@ function roomCard(box) {
   }
   if (mine) {
     const versus = document.createElement('div')
-    versus.append(button('Team Up vs Bots', 'primary', () => send({ t: 'start', bots: 'same', difficulty: state.difficulty })))
-    versus.append(p('You and your friends on one team against bots.', 'muted'))
+    versus.append(button('Our team vs bots', 'primary', () => send({ t: 'start', bots: 'same', difficulty: state.difficulty })))
+    versus.append(p('Everyone in this room on one team. Computer ducks take the other side.', 'muted'))
     const mixed = document.createElement('div')
-    mixed.append(button('Friends vs Friends + Bots', 'ghost', () => send({ t: 'start', bots: 'mix', difficulty: state.difficulty })))
-    mixed.append(p('Bots fill both teams, so you play against your friends.', 'muted'))
-    actions.append(versus, mixed, button('Start match', 'primary', () => send({ t: 'start' })))
+    mixed.append(button('Friends vs friends', 'ghost', () => send({ t: 'start', bots: 'mix', difficulty: state.difficulty })))
+    mixed.append(p('Split the room into two teams. Computer ducks fill empty spots.', 'muted'))
+    actions.append(versus, mixed, button('Start this room', 'primary', () => send({ t: 'start' })))
   }
   actions.append(button('Leave room', 'ghost', () => send({ t: 'leave' })))
   box.append(p(state.error, 'error'), actions)
