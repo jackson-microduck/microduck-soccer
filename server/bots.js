@@ -63,7 +63,7 @@ function hash(id) {
 }
 
 function profileFor(match) {
-  return PROFILES[match.difficulty] || PROFILES.medium
+  return PROFILES[match.difficulty] || PROFILES.easy
 }
 
 function moveToward(p, x, z, scale) {

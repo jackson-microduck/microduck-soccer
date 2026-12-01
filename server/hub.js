@@ -800,7 +800,7 @@ export function createHub(db) {
         fill: !!(room.practice && !style),
         botStyle: style,
         botMatch: !!style,
-        difficulty: BOT_DIFFICULTIES.includes(msg.difficulty) ? msg.difficulty : 'medium',
+        difficulty: BOT_DIFFICULTIES.includes(msg.difficulty) ? msg.difficulty : 'easy',
         goalies: mode === '5v5' ? true : room.goalies,
         sides,
         homeName: room.versus ? room.clubName : 'Orange',

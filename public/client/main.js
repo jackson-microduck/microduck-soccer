@@ -31,7 +31,7 @@ const state = {
   minutes: 3,
   clubOnly: false,
   practice: false,
-  difficulty: 'medium',
+  difficulty: 'easy',
   botGoalie: false,
   goalies: true,
   owned: [],
@@ -179,6 +179,7 @@ function onNet(msg) {
   if (msg.t === 'room') {
     const packed = JSON.stringify(msg)
     if (packed === state.roomPack) return
+    if (state.room?.code !== msg.code) state.difficulty = 'easy'
     state.roomPack = packed
     state.room = msg
     state.queue = null
@@ -557,17 +558,14 @@ function homeCard() {
       if (state.lastDm) openDm({ id: state.lastDm.fromId, username: state.lastDm.name })
     }))
   }
-  if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play vs bots. The ball sticks to your feet. Slide to take it.'))
-  hero.append(p(`Play vs bots starts a ${state.mode || '1v1'} right away. Hold kick and drag down for power. Create a room to play with a friend.`, 'muted'))
+  if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play a Match. The ball sticks to your feet. Slide to take it.'))
+  hero.append(p('Pick the size and length, then start. Hold kick and drag down for power.', 'muted'))
   const slot = document.createElement('div')
   slot.id = 'hero-slot'
   const actions = document.createElement('div')
   actions.className = 'actions home-actions'
   actions.append(
-    button('Play vs bots', 'primary big', () => {
-      startBots()
-    }),
-    button('Match setup', 'ghost', () => { state.screen = 'lobby'; state.error = ''; render() }),
+    button('Play a Match', 'primary big', openLobby),
     button('Club', 'ghost', () => { state.screen = 'club'; state.askedClub = 0; render() }),
     button('Friends', 'ghost', () => { state.screen = 'friends'; loadFriends(); render() }),
     button('Players', 'ghost', openPlayers),
@@ -1918,7 +1916,7 @@ function lobbyCard() {
   const actions = document.createElement('div')
   actions.className = 'actions'
   actions.append(
-    button('Play vs bots', 'primary', () => startBots()),
+    button('Play a Match', 'primary big', () => startBots()),
     button('Create room', 'ghost', () => {
       send({
         t: 'host',
@@ -2020,10 +2018,10 @@ function roomCard(box) {
   }
   if (mine) {
     const versus = document.createElement('div')
-    versus.append(button('Our team vs bots', 'primary', () => send({ t: 'start', bots: 'same', difficulty: state.difficulty })))
+    versus.append(button('Our team vs bots', 'primary', () => send({ t: 'start', bots: 'same', difficulty: 'easy' })))
     versus.append(p('Everyone in this room on one team. Computer ducks take the other side.', 'muted'))
     const mixed = document.createElement('div')
-    mixed.append(button('Friends vs friends', 'ghost', () => send({ t: 'start', bots: 'mix', difficulty: state.difficulty })))
+    mixed.append(button('Friends vs friends', 'ghost', () => send({ t: 'start', bots: 'mix', difficulty: 'easy' })))
     mixed.append(p('Split the room into two teams. Computer ducks fill empty spots.', 'muted'))
     actions.append(versus, mixed, button('Start this room', 'primary', () => send({ t: 'start' })))
   }
@@ -2118,8 +2116,8 @@ function resultsCard() {
     row.append(info)
     list.append(row)
   }
-  box.append(list, button('Play vs bots', 'primary', () => {
-    startBots({ difficulty: result.difficulty || state.difficulty })
+  box.append(list, button('Play a Match', 'primary big', () => {
+    startBots({ difficulty: 'easy' })
   }), button('Back home', 'ghost', () => { state.screen = 'home'; render() }))
   return box
 }
@@ -2531,32 +2529,28 @@ function confirmScheme(scheme) {
   const overlay = document.getElementById('scheme-picker')
   if (overlay) overlay.classList.add('hidden')
   const msg = state.pendingStart
-  const after = state.afterScheme
   state.pendingStart = null
-  state.afterScheme = null
-  if (after) after()
-  else if (msg && state.screen !== 'match') enterMatch(msg)
+  if (msg && state.screen !== 'match') enterMatch(msg)
   state.schemeLock = false
+}
+
+function openLobby() {
+  state.difficulty = 'easy'
+  state.screen = 'lobby'
+  state.error = ''
+  render()
 }
 
 function startBots(extra = {}) {
   if (startBots.at && Date.now() - startBots.at < 2000) return
-  const go = () => {
-    startBots.at = Date.now()
-    send({
-      t: 'bots',
-      mode: extra.mode || state.mode || '1v1',
-      minutes: extra.minutes || state.minutes || 3,
-      difficulty: extra.difficulty || state.difficulty || 'medium',
-      goalies: false,
-    })
-  }
-  if (!localStorage.getItem('md-scheme')) {
-    state.afterScheme = go
-    showSchemePicker()
-    return
-  }
-  go()
+  startBots.at = Date.now()
+  send({
+    t: 'bots',
+    mode: extra.mode || state.mode || '1v1',
+    minutes: extra.minutes || state.minutes || 3,
+    difficulty: extra.difficulty || state.difficulty || 'easy',
+    goalies: false,
+  })
 }
 
 function enterMatch(msg) {
