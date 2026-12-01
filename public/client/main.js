@@ -558,14 +558,14 @@ function homeCard() {
     }))
   }
   if ((state.me.matches || 0) < 1) hero.append(p('New here? Tap Play vs bots. The ball sticks to your feet. Slide to take it.'))
-  hero.append(p(`Play vs bots starts a ${state.mode || '1v1'} right away. Match setup is for friends and longer games.`, 'muted'))
+  hero.append(p(`Play vs bots starts a ${state.mode || '1v1'} right away. Hold kick and drag down for power. Create a room to play with a friend.`, 'muted'))
   const slot = document.createElement('div')
   slot.id = 'hero-slot'
   const actions = document.createElement('div')
   actions.className = 'actions home-actions'
   actions.append(
     button('Play vs bots', 'primary big', () => {
-      send({ t: 'bots', mode: state.mode || '1v1', minutes: state.minutes || 3, difficulty: state.difficulty || 'medium', goalies: false })
+      startBots()
     }),
     button('Match setup', 'ghost', () => { state.screen = 'lobby'; state.error = ''; render() }),
     button('Club', 'ghost', () => { state.screen = 'club'; state.askedClub = 0; render() }),
@@ -1918,15 +1918,7 @@ function lobbyCard() {
   const actions = document.createElement('div')
   actions.className = 'actions'
   actions.append(
-    button('Play vs bots', 'primary', () => {
-      send({
-        t: 'bots',
-        mode: state.mode,
-        minutes: state.minutes,
-        difficulty: state.difficulty,
-        goalies: false,
-      })
-    }),
+    button('Play vs bots', 'primary', () => startBots()),
     button('Create room', 'ghost', () => {
       send({
         t: 'host',
@@ -2127,7 +2119,7 @@ function resultsCard() {
     list.append(row)
   }
   box.append(list, button('Play vs bots', 'primary', () => {
-    send({ t: 'bots', mode: state.mode || '1v1', minutes: state.minutes || 3, difficulty: result.difficulty || state.difficulty || 'medium', goalies: false })
+    startBots({ difficulty: result.difficulty || state.difficulty })
   }), button('Back home', 'ghost', () => { state.screen = 'home'; render() }))
   return box
 }
@@ -2270,7 +2262,7 @@ function updateHud(snap) {
     banner.classList.remove('hidden')
     banner.replaceChildren()
     const title = document.createElement('b')
-    const owner = (snap.players || []).find((p) => p.id === snap.ball?.owner)
+    const owner = (snap.players || []).find((p) => String(p.id) === String(snap.ball?.owner))
     const yours = owner && me && owner.team && owner.team === me.team
     title.textContent = yours ? 'Your ball' : owner ? 'Their ball' : 'Get ready'
     banner.append(title)
@@ -2539,9 +2531,32 @@ function confirmScheme(scheme) {
   const overlay = document.getElementById('scheme-picker')
   if (overlay) overlay.classList.add('hidden')
   const msg = state.pendingStart
+  const after = state.afterScheme
   state.pendingStart = null
-  if (msg && state.screen !== 'match') enterMatch(msg)
+  state.afterScheme = null
+  if (after) after()
+  else if (msg && state.screen !== 'match') enterMatch(msg)
   state.schemeLock = false
+}
+
+function startBots(extra = {}) {
+  if (startBots.at && Date.now() - startBots.at < 2000) return
+  const go = () => {
+    startBots.at = Date.now()
+    send({
+      t: 'bots',
+      mode: extra.mode || state.mode || '1v1',
+      minutes: extra.minutes || state.minutes || 3,
+      difficulty: extra.difficulty || state.difficulty || 'medium',
+      goalies: false,
+    })
+  }
+  if (!localStorage.getItem('md-scheme')) {
+    state.afterScheme = go
+    showSchemePicker()
+    return
+  }
+  go()
 }
 
 function enterMatch(msg) {

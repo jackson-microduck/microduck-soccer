@@ -985,7 +985,7 @@ export function createHub(db) {
     if (msg.t === 'party-join') {
       const party = parties.get(String(msg.id))
       if (!party) return fail(conn, 'That party is gone.')
-      const invited = await db.prepare(`SELECT payload FROM notifications WHERE user_id = ? AND kind = ? AND status = ?`).all(Number(conn.user.id), 'party_invite', 'pending')
+      const invited = await db.prepare(`SELECT payload FROM notifications WHERE user_id = ? AND kind = ? AND (status = 'pending' OR status = 'accepted')`).all(Number(conn.user.id), 'party_invite')
       const allowed = party.members.has(Number(conn.user.id)) || invited.some((row) => {
         try { return JSON.parse(row.payload).partyId === party.id } catch { return false }
       })
@@ -1154,7 +1154,11 @@ export function createHub(db) {
         body: `${conn.user.username} invited you to a match`,
         payload: { roomCode: room.code, mode: room.mode, minutes: room.minutes, others: [] },
       })
+      if (!room.invites.some((invite) => sameId(invite.id, target.user.id))) {
+        room.invites.push({ id: target.user.id, name: target.user.username })
+      }
       pushNote(target.user.id, note)
+      sendRoom(room)
       send(conn.ws, { t: 'invited', name: target.user.username, count: 1 })
       return
     }

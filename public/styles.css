@@ -674,7 +674,7 @@ body.phone #behind,
 body.touch #behind {
   left: auto;
   right: max(8px, env(safe-area-inset-right));
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
   transform: none;
 }
 body.phone #chat-toggle,
@@ -685,11 +685,11 @@ body.touch #chat-toggle {
 }
 body.phone #power,
 body.touch #power {
-  top: auto;
-  left: max(8px, env(safe-area-inset-left));
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
-  transform: none;
-  width: min(168px, 46vw);
+  top: 38%;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(200px, 70vw);
 }
 body:not(.phone) #stick,
 body:not(.phone) #pad {
