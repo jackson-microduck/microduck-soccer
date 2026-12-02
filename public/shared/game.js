@@ -7,9 +7,9 @@ export const STAMINA_MAX = 100
 export const STAMINA_DRAIN = 36
 export const STAMINA_REGEN = 22
 export const STAMINA_MIN_START = 14
-export const WALK = 0.95
-export const SPRINT = 1.78
-export const SPRINT_BALL = 1.24
+export const WALK = 1.55
+export const SPRINT = 2.85
+export const SPRINT_BALL = 2.05
 export const BALL_R = 0.078
 export const PLAYER_R = 0.11
 export const PICKUP_R = 0.32
@@ -482,6 +482,10 @@ function handleButtons(match, p) {
     p.anim = 'slide'
     p.animT = 0
   }
+  if ((p.kickLock || 0) > 0) {
+    p.pressed.kick = false
+    p.pressed.pass = false
+  }
   if (p.pressed.kick && hasBall(match, p) && p.spinning <= 0) {
     const aimed = Number.isFinite(p.cmd.aim) || (Number.isFinite(p.cmd.aimX) && Number.isFinite(p.cmd.aimZ))
     if (Number.isFinite(p.cmd.aim)) p.yaw = p.cmd.aim
@@ -548,6 +552,11 @@ export function integrateMover(p, dt, match) {
   const frozen = p.stun > 0 || !match || (match.phase === 'celebrate' && p.team !== match.celebrateTeam)
   let mx = frozen ? 0 : p.cmd.mx
   let mz = frozen ? 0 : p.cmd.mz
+  if (Math.hypot(mx, mz) < 0.12) {
+    mx = 0
+    mz = 0
+  }
+  p.kickLock = Math.max(0, (p.kickLock || 0) - dt)
   if (p.cmd.spinHold && !ballOwned && !frozen && p.slideT <= 0 && p.spinning <= 0) p.yaw += dt * 7
   if (match && match.phase === 'celebrate') {
     p.sprinting = false
@@ -602,7 +611,7 @@ export function integrateMover(p, dt, match) {
     p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-turn * dt))
     const tvx = mx * speed
     const tvz = mz * speed
-    const k = 1 - Math.exp((ballOwned ? -13 : -11) * sens * dt)
+    const k = 1 - Math.exp((ballOwned ? -16 : -14) * sens * dt)
     p.vx += (tvx - p.vx) * k
     p.vz += (tvz - p.vz) * k
   }
@@ -682,6 +691,8 @@ function stickBall(match, p) {
   ball.vx = p.vx
   ball.vy = 0
   ball.vz = p.vz
+  const edge = match.length / 2 - BALL_R - 0.04
+  ball.z = clamp(ball.z, -edge, edge)
   ball.lastTouch = { id: p.id, team: p.team, t: match.elapsed }
 }
 
@@ -873,6 +884,15 @@ function detectSlides(match, events) {
         ball.owner = p.id
         ball.lastPass = null
         ball.lastTouch = { id: p.id, team: p.team, t: match.elapsed }
+        p.kickLock = 0.5
+        p.pressed.kick = false
+        p.pressed.pass = false
+        p.cmd.aimX = undefined
+        p.cmd.aimZ = undefined
+        if (p.buffer) {
+          p.buffer.kick = false
+          p.buffer.pass = false
+        }
         stickBall(match, p)
         events.push({ type: 'steal', by: p.name, from: other.name })
       }
@@ -898,9 +918,10 @@ function updateAnims(match, dt) {
     else if (p.kickT > 0) p.anim = 'kick'
     else if (p.stun > 0) p.anim = p.animT < 0.42 ? 'fall' : 'getup'
     else if (p.emote && match.phase === 'celebrate' && p.team === match.celebrateTeam) p.anim = p.emote
+    else if (match.phase === 'celebrate' && p.team === match.celebrateTeam) p.anim = 'cheer'
     else {
       const spd = hypot(p.vx, p.vz)
-      if (spd > 1.35) p.anim = 'sprint'
+      if (spd > 1.9) p.anim = 'sprint'
       else if (spd > 0.25) p.anim = 'walk'
       else p.anim = 'idle'
     }
@@ -1034,11 +1055,7 @@ export function step(match, dt) {
 
   if (match.ball.owner) {
     const owner = playerById(match, match.ball.owner)
-    if (owner) {
-      const prevZ = match.ball.z
-      stickBall(match, owner)
-      tryGoal(match, prevZ, events)
-    }
+    if (owner) stickBall(match, owner)
   } else {
     const prevZ = integrateBall(match, dtUse)
     collideBallPlayers(match)
@@ -1076,6 +1093,12 @@ function endMatch(match, events) {
     p.vz = 0
   }
   events.push({ type: 'fulltime', score: { ...match.score } })
+}
+
+export function skipCelebration(match) {
+  if (!match || match.phase !== 'celebrate' || match.over) return false
+  match.phaseT = 0
+  return true
 }
 
 export function snapshot(match, lite = false) {

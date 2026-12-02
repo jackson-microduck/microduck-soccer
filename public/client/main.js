@@ -1,7 +1,7 @@
 import { createWorld, graphicsIsLow } from './world.js'
 import { badgeDataUrl, mountLogoStudio, safeLogo } from './logo.js'
-import { playGoal, playKick, playQuack, playWhistle, unlockAudio } from './audio.js'
-import { cameraMove, rankFor } from '/shared/game.js'
+import { playGoal, playKick, playQuack, playWhistle, stopAudio, unlockAudio } from './audio.js'
+import { GOAL_H, GOAL_W, MODES, cameraMove, rankFor } from '/shared/game.js'
 import { thumbVector } from './thumb.js'
 
 const app = document.getElementById('app')
@@ -127,6 +127,7 @@ function send(msg) {
 
 function onNet(msg) {
   if (msg.t === 'error') {
+    state.starting = false
     state.error = msg.message
     toast(msg.message)
     if (state.screen === 'lobby') render()
@@ -197,7 +198,10 @@ function onNet(msg) {
   if (msg.t === 'left') {
     state.room = null
     state.queue = null
+    state.starting = false
     state.screen = 'home'
+    hideMatch()
+    refreshMe().then(() => { if (state.screen === 'home') render() }).catch(() => {})
     render()
     return
   }
@@ -1638,7 +1642,19 @@ function paintFriends(list) {
       meta.className = 'muted'
       meta.textContent = `${player.online ? 'Online' : 'Offline'} · ${player.rank} · ${player.goals} goals`
       row.append(name, meta)
-      if (player.id !== state.me?.id && player.friend !== 'accepted') {
+      if (player.id !== state.me?.id && player.friend === 'accepted') {
+        row.append(button(player.inMatch ? 'Request to join match' : 'Invite to match', 'ghost', () => {
+          send(player.inMatch ? { t: 'join-player', id: player.id } : { t: 'invite-match', id: player.id })
+        }))
+        row.append(button('Unfriend', 'ghost', async () => {
+          if (!confirm(`Unfriend ${player.username}?`)) return
+          try {
+            await api('/api/friends/remove', { id: player.id })
+            player.friend = 'none'
+            await loadFriends()
+          } catch (err) { toast(err.message) }
+        }))
+      } else if (player.id !== state.me?.id && player.friend !== 'accepted') {
         const label = player.friend === 'incoming' ? 'Accept' : player.friend === 'pending' ? 'Unsend' : 'Add friend'
         row.append(button(label, player.friend === 'incoming' ? 'primary' : 'ghost', async () => {
           try {
@@ -2145,6 +2161,7 @@ function hideMatch() {
   matchEl.setAttribute('aria-hidden', 'true')
   document.body.classList.remove('playing')
   screen.orientation?.unlock?.()
+  stopAudio()
   world?.setDemo()
   banner.classList.add('hidden')
 }
@@ -2255,7 +2272,11 @@ function updateHud(snap) {
     title.textContent = snap.scorerName ? `GOAL · ${shown(null, snap.scorerName)}` : 'GOAL'
     const sub = document.createElement('div')
     sub.textContent = mine ? `Celebrate · ${Math.ceil(snap.phaseT)}s` : `Next kickoff · ${Math.ceil(snap.phaseT)}s`
-    banner.append(title, sub)
+    const skip = document.createElement('button')
+    skip.type = 'button'
+    skip.textContent = 'Skip'
+    skip.addEventListener('click', () => send({ t: 'skip-celebrate' }))
+    banner.append(title, sub, skip)
   } else if (snap.phase === 'countdown') {
     banner.classList.remove('hidden')
     banner.replaceChildren()
@@ -2542,8 +2563,10 @@ function openLobby() {
 }
 
 function startBots(extra = {}) {
-  if (startBots.at && Date.now() - startBots.at < 2000) return
-  startBots.at = Date.now()
+  if (state.starting || state.screen === 'match') return
+  state.starting = true
+  state.error = 'Starting the match…'
+  if (state.screen === 'lobby') render()
   send({
     t: 'bots',
     mode: extra.mode || state.mode || '1v1',
@@ -2554,6 +2577,7 @@ function startBots(extra = {}) {
 }
 
 function enterMatch(msg) {
+  state.starting = false
   state.you = msg.you
   state.snap = msg.snap
   state.matchId = msg.snap?.id || state.pickerFor || ''
@@ -2774,9 +2798,9 @@ function setupInput() {
   window.addEventListener('pointerup', onThumbEnd)
   window.addEventListener('pointercancel', onThumbEnd)
   matchEl.addEventListener('mousemove', (e) => {
-    if (state.screen !== 'match' || state.scheme === 'phone') return
+    if (state.screen !== 'match') return
     if (!e.movementX || charge) return
-    world?.addAim(-e.movementX * 0.0035)
+    world?.addAim(-e.movementX * 0.004)
   })
   matchEl.addEventListener('contextmenu', (e) => {
     if (state.screen === 'match') e.preventDefault()
@@ -2947,11 +2971,35 @@ function showAdmin() {
     } catch (err) { toast(err.message) }
   }
   async function openRec(id) {
+    if (openRec.timer) clearInterval(openRec.timer)
     stage.replaceChildren()
     const data = await api(`/api/admin/recordings/${id}`)
-    const canvas = document.createElement('canvas')
-    canvas.width = 320
-    canvas.height = 180
+    const view = document.getElementById('view')
+    const screen = document.createElement('div')
+    screen.className = 'replay-stage'
+    if (view) screen.appendChild(view)
+    const spec = MODES[data.mode] || { length: 7, width: 4.2 }
+    world?.loadReplay(data.frames || [], { length: spec.length, width: spec.width, goalW: GOAL_W, goalH: GOAL_H })
+    const play = document.createElement('button')
+    play.type = 'button'
+    play.className = 'ghost'
+    play.textContent = 'Pause'
+    const range = document.createElement('input')
+    range.type = 'range'
+    range.min = '0'
+    range.step = '0.1'
+    const clock = world?.replayClock() || { end: 0.1 }
+    range.max = String(Math.max(0.1, clock.end))
+    range.value = '0'
+    play.addEventListener('click', () => {
+      const on = world?.replayPlaying()
+      world?.replayPlaying(!on)
+      play.textContent = on ? 'Play' : 'Pause'
+    })
+    range.addEventListener('input', () => world?.seekReplay(Number(range.value)))
+    const controls = document.createElement('div')
+    controls.className = 'replay-controls'
+    controls.append(play, range)
     const log = document.createElement('div')
     log.className = 'chat-log'
     for (const line of data.chat || []) {
@@ -2960,34 +3008,23 @@ function showAdmin() {
       log.append(row)
     }
     if (!log.childNodes.length) log.append(p('No match chat.', 'muted'))
-    stage.append(canvas, log)
-    const frames = data.frames || []
-    let i = 0
-    const ctx = canvas.getContext('2d')
-    const draw = () => {
-      const frame = frames[i] || frames[frames.length - 1]
-      ctx.fillStyle = '#1d4d32'
-      ctx.fillRect(0, 0, 320, 180)
-      if (!frame) return
-      const scale = (n, span) => 160 + (n / Math.max(3, span)) * 140
-      for (const player of frame.p || []) {
-        ctx.fillStyle = '#fff6ea'
-        ctx.beginPath()
-        ctx.arc(scale(player[1], 6), scale(player[2], 8), 4, 0, Math.PI * 2)
-        ctx.fill()
+    stage.append(screen, controls, log)
+    requestAnimationFrame(() => world?.resize())
+    openRec.timer = setInterval(() => {
+      if (!document.body.contains(screen)) {
+        clearInterval(openRec.timer)
+        const home = document.getElementById('stage')
+        if (view && home && view.parentElement !== home) home.appendChild(view)
+        world?.setDemo()
+        world?.resize()
+        return
       }
-      ctx.fillStyle = '#ffb000'
-      ctx.beginPath()
-      ctx.arc(scale(frame.b[0], 6), scale(frame.b[1], 8), 3, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    draw()
-    const timer = setInterval(() => {
-      if (!document.body.contains(canvas)) return clearInterval(timer)
-      i = Math.min(frames.length - 1, i + 1)
-      draw()
-      if (i >= frames.length - 1) clearInterval(timer)
-    }, 100)
+      const now = world?.replayClock()
+      if (!now || document.activeElement === range) return
+      range.max = String(Math.max(0.1, now.end))
+      range.value = String(now.time)
+      play.textContent = now.playing ? 'Pause' : 'Play'
+    }, 200)
   }
   async function loadFiles() {
     list.replaceChildren()

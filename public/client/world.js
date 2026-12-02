@@ -88,19 +88,30 @@ function pose(anim, t) {
     body.roll = s * 0.04
   } else if (anim === 'kick') {
     const u = Math.sin(Math.min(1, t / 0.36) * Math.PI)
-    a.right_hip_pitch = -1.05 * u
-    a.right_knee = 0.15 + 0.35 * (1 - u)
-    a.left_knee = 0.35
-    a.left_hip_pitch = 0.25
-    a.neck_pitch = -0.1
+    a.right_hip_pitch = -1.45 * u
+    a.right_knee = 0.1 + 0.2 * (1 - u)
+    a.left_knee = 0.55
+    a.left_hip_pitch = 0.35
+    a.neck_pitch = -0.2
+    body.pitch = -0.18 * u
   } else if (anim === 'slide') {
-    body.pitch = 1.05
-    body.drop = -0.04
-    a.left_knee = 0.9
-    a.right_knee = 0.7
-    a.left_hip_pitch = -0.5
-    a.right_hip_pitch = -0.2
-    a.head_pitch = 0.3
+    body.pitch = 1.35
+    body.drop = -0.07
+    a.left_knee = 1.15
+    a.right_knee = 0.85
+    a.left_hip_pitch = -0.7
+    a.right_hip_pitch = -0.35
+    a.head_pitch = 0.45
+  } else if (anim === 'cheer') {
+    const hop = Math.abs(Math.sin(t * 8))
+    body.drop = hop * 0.07
+    a.left_knee = 0.25 + hop * 0.55
+    a.right_knee = 0.25 + hop * 0.55
+    a.left_hip_pitch = -0.35 * hop
+    a.right_hip_pitch = -0.35 * hop
+    a.head_pitch = -0.25 - hop * 0.25
+    a.neck_pitch = -0.15
+    a.head_yaw = Math.sin(t * 8) * 0.2
   } else if (anim === 'dive') {
     body.roll = 1.15
     body.pitch = 0.45
@@ -151,8 +162,13 @@ function pose(anim, t) {
     a.right_knee = 0.25
     a.neck_pitch = -0.1
   } else {
-    a.neck_pitch = 0.06 + Math.sin(t * 2) * 0.04
-    a.head_yaw = Math.sin(t * 0.8) * 0.12
+    const bob = Math.sin(t * 2.4)
+    a.neck_pitch = 0.08 + bob * 0.1
+    a.head_yaw = Math.sin(t * 0.9) * 0.16
+    a.head_pitch = -0.04 + bob * 0.06
+    body.drop = bob * 0.014
+    a.left_knee = 0.12 + Math.max(0, bob) * 0.08
+    a.right_knee = 0.12 + Math.max(0, -bob) * 0.08
   }
   return { joints: a, body }
 }
@@ -380,7 +396,46 @@ function buildField(length, width, goalW, goalH, simple) {
     if (lintel > 0.02) addWall(gap, lintel, thick, 0, goalH + lintel / 2, zWall)
     group.add(buildGoal(sign * hl, goalW, goalH, sign, simple))
   }
+  addCrowd(group, length, width)
   return group
+}
+
+function addCrowd(group, length, width) {
+  const low = phoneScreen()
+  const count = low ? 18 : 36
+  const body = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.062, low ? 6 : 8, low ? 4 : 6),
+    new THREE.MeshLambertMaterial({ color: '#ffffff' }),
+    count,
+  )
+  const head = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.038, low ? 5 : 7, low ? 4 : 5),
+    new THREE.MeshLambertMaterial({ color: '#ffe0c2' }),
+    count,
+  )
+  const palette = [0xff6a1a, 0x3c92ff, 0xffd166, 0x7bd15c, 0xc084fc, 0xf4f7fb, 0xff8fab]
+  const spots = []
+  const color = new THREE.Color()
+  const dummy = new THREE.Object3D()
+  for (let i = 0; i < count; i++) {
+    const side = i % 2 === 0 ? -1 : 1
+    const row = (i >> 1) % 2
+    const along = ((Math.floor(i / 2) / Math.ceil(count / 2)) - 0.5) * length * 0.84
+    const x = side * (width / 2 + 0.36 + row * 0.15)
+    const z = along
+    spots.push({ x, z, phase: i * 0.57 })
+    color.setHex(palette[i % palette.length])
+    body.setColorAt(i, color)
+    dummy.position.set(x, 0.07, z)
+    dummy.updateMatrix()
+    body.setMatrixAt(i, dummy.matrix)
+    dummy.position.y = 0.15
+    dummy.updateMatrix()
+    head.setMatrixAt(i, dummy.matrix)
+  }
+  if (body.instanceColor) body.instanceColor.needsUpdate = true
+  group.add(body, head)
+  group.userData.crowd = { body, head, spots }
 }
 
 function buildGoal(z, goalW, goalH, sign, simple) {
@@ -432,8 +487,9 @@ function makeRenderer(canvas, low) {
     alpha: true,
     powerPreference: low ? 'low-power' : 'high-performance',
   })
-  renderer.setPixelRatio(pixelCap(low))
+  renderer.setPixelRatio(1)
   renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.shadowMap.enabled = false
   return renderer
 }
 
@@ -491,10 +547,21 @@ export async function createWorld(canvas) {
   const ducks = new Map()
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(0.078, simple ? 12 : 20, simple ? 10 : 14),
-    new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }),
+    new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.32, emissive: '#ffb000', emissiveIntensity: 0.45 }),
   )
   if (!phoneScreen()) ball.castShadow = true
   scene.add(ball)
+  const ballRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.11, 0.16, 24),
+    new THREE.MeshBasicMaterial({ color: '#ffe14a', side: THREE.DoubleSide }),
+  )
+  ballRing.rotation.x = -Math.PI / 2
+  scene.add(ballRing)
+  const ballPip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.032, 8, 6),
+    new THREE.MeshBasicMaterial({ color: '#ffe14a' }),
+  )
+  scene.add(ballPip)
   const ballShadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.09, 16),
     new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.16 }),
@@ -504,6 +571,9 @@ export async function createWorld(canvas) {
   const sparks = []
   const sparkGeo = new THREE.SphereGeometry(0.03, 8, 8)
   let mode = 'demo'
+  let replay = null
+  let demoStamp = 0
+  const fanDummy = new THREE.Object3D()
   let snap = null
   let meId = null
   let orbit = 0
@@ -618,16 +688,96 @@ export async function createWorld(canvas) {
     return a + d * (1 - Math.exp(-lambda * dt))
   }
 
+  function animateCrowd(excited) {
+    const crowd = field?.userData?.crowd
+    if (!crowd) return
+    const amp = excited ? 0.085 : 0.028
+    const speed = excited ? 10 : 3.2
+    for (let i = 0; i < crowd.spots.length; i++) {
+      const spot = crowd.spots[i]
+      const hop = Math.abs(Math.sin(demoT * speed + spot.phase)) * amp
+      fanDummy.position.set(spot.x, 0.07 + hop, spot.z)
+      fanDummy.scale.set(1, 1 + hop * 2, 1)
+      fanDummy.rotation.set(0, 0, 0)
+      fanDummy.updateMatrix()
+      crowd.body.setMatrixAt(i, fanDummy.matrix)
+      fanDummy.position.y = 0.15 + hop
+      fanDummy.scale.set(1, 1, 1)
+      fanDummy.updateMatrix()
+      crowd.head.setMatrixAt(i, fanDummy.matrix)
+    }
+    crowd.body.instanceMatrix.needsUpdate = true
+    crowd.head.instanceMatrix.needsUpdate = true
+  }
+
+  function drawReplay(dt) {
+    const frames = replay.frames || []
+    if (!frames.length) return
+    if (replay.playing) replay.time += dt
+    const end = frames[frames.length - 1].t || 0
+    if (replay.time >= end) {
+      replay.time = end
+      replay.playing = false
+    }
+    let i = 0
+    while (i < frames.length - 1 && frames[i + 1].t <= replay.time) i += 1
+    const a = frames[i]
+    const b = frames[Math.min(frames.length - 1, i + 1)]
+    const span = Math.max(0.001, (b.t || 0) - (a.t || 0))
+    const u = a === b ? 0 : Math.min(1, Math.max(0, (replay.time - (a.t || 0)) / span))
+    const mix = (left, right, index) => (left[index] || 0) + ((right[index] || 0) - (left[index] || 0)) * u
+    const spec = replay.field || { length: 7, width: 4.2, goalW: GOAL_W, goalH: GOAL_H }
+    ensureField(spec)
+    const ids = new Set()
+    for (let n = 0; n < (a.p || []).length; n++) {
+      const pa = a.p[n]
+      const pb = (b.p || []).find((row) => row[0] === pa[0]) || pa
+      const id = String(pa[0])
+      ids.add(id)
+      const team = pa[5] || (n % 2 ? 'B' : 'A')
+      const duck = ensureDuck({
+        id,
+        name: 'Duck',
+        team,
+        color: pa[6] || (team === 'B' ? '#3c92ff' : '#ff7a2e'),
+        x: pa[1],
+        z: pa[2],
+        yaw: pa[3] || 0,
+      })
+      duck.root.position.set(mix(pa, pb, 1), 0, mix(pa, pb, 2))
+      duck.apply(pa[4] || 'idle', demoT, pa[3] || 0)
+    }
+    for (const [id, duck] of ducks) {
+      if (ids.has(id)) continue
+      scene.remove(duck.root)
+      ducks.delete(id)
+    }
+    const bb = b.b || a.b || [0, 0, 0.078]
+    const ba = a.b || [0, 0, 0.078]
+    const bx = mix(ba, bb, 0)
+    const bz = mix(ba, bb, 1)
+    const by = ba.length > 2 ? mix(ba, bb, 2) : 0.078
+    ball.position.set(bx, Math.max(0.078, by), bz)
+    ballShadow.position.set(bx, 0.01, bz)
+    camera.position.set(bx * 0.2, 2.4, bz - 3.6)
+    camera.lookAt(bx, 0.12, bz)
+    if (a.s && b.s && (a.s[0] !== b.s[0] || a.s[1] !== b.s[1])) replay.cheer = demoT + 1.6
+  }
+
   function frame(now) {
     if (!running) return
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     demoT += dt
-    if (mode === 'demo') {
-      if (document.hidden) {
+    if (mode === 'replay' && replay) {
+      drawReplay(dt)
+    } else if (mode === 'demo') {
+      const box = canvas.getBoundingClientRect()
+      if (document.hidden || box.width < 40 || box.height < 40 || now - demoStamp < 50) {
         requestAnimationFrame(frame)
         return
       }
+      demoStamp = now
       ensureField({ length: 7, width: 4.2, goalW: GOAL_W, goalH: GOAL_H })
       const duck = ensureDuck({ id: 'demo', name: 'Microduck', team: 'A', color: '#ff6a1a', x: 0, z: 0, yaw: 0 })
       const anims = ['idle', 'walk', 'kick', 'spin', 'quack', 'bob', 'sit', 'glide']
@@ -694,11 +844,16 @@ export async function createWorld(canvas) {
         const usePred = mine && pred && !me.stun && snap.phase === 'play' && ['idle', 'walk', 'sprint'].includes(p.anim)
         if (usePred) {
           const gap = Math.hypot(pred.x - me.x, pred.z - me.z)
-          if (gap > 0.08) {
+          const stopped = Math.hypot(pred.cmd.mx || 0, pred.cmd.mz || 0) < 0.05
+          if (stopped) {
+            pred.vx = 0
+            pred.vz = 0
+          }
+          if ((!stopped && gap > 0.08) || gap > 0.7) {
             const k = gap > 2 ? 3.2 : 10
             pred.x = damp(pred.x, me.x, k, dt)
             pred.z = damp(pred.z, me.z, k, dt)
-            pred.yaw = dampAngle(pred.yaw, me.yaw, k, dt)
+            pred.yaw = dampAngle(pred.yaw, me.yaw, stopped ? 6 : k, dt)
           }
           view.x = pred.x
           view.z = pred.z
@@ -781,7 +936,7 @@ export async function createWorld(canvas) {
       } else {
         spinYaw = null
         const driving = driveFollow()
-        if (!lookDrag && driving) camYaw = dampAngle(camYaw, face, 5, dt)
+        if (!lookDrag && driving && performance.now() - aimHold > 1600) camYaw = dampAngle(camYaw, face, 4, dt)
       }
       const yaw = lookBehind ? camYaw + Math.PI : camYaw
       aimYaw = yaw
@@ -791,8 +946,8 @@ export async function createWorld(canvas) {
       camera.position.set(focus.x - Math.sin(yaw) * dist, eye, focus.z - Math.cos(yaw) * dist)
       camera.lookAt(focus.x + Math.sin(yaw) * 1.2, firstPerson ? 0.3 : 0.14, focus.z + Math.cos(yaw) * 1.2)
       if (snap.field) {
-        const hw = snap.field.width / 2 - 0.2
-        const hl = snap.field.length / 2 - 0.2
+        const hw = snap.field.width / 2 + 1.2
+        const hl = snap.field.length / 2 + 1.2
         camera.position.x = Math.max(-hw, Math.min(hw, camera.position.x))
         camera.position.z = Math.max(-hl, Math.min(hl, camera.position.z))
         camera.position.y = Math.max(0.22, Math.min(1.25, camera.position.y))
@@ -809,6 +964,9 @@ export async function createWorld(canvas) {
         sparks.splice(i, 1)
       }
     }
+    ballRing.position.set(ball.position.x, 0.03, ball.position.z)
+    ballPip.position.set(ball.position.x, ball.position.y + 0.28, ball.position.z)
+    animateCrowd((snap && snap.phase === 'celebrate') || (replay && replay.cheer > demoT))
     renderer.render(scene, camera)
     requestAnimationFrame(frame)
   }
@@ -834,7 +992,9 @@ export async function createWorld(canvas) {
     resize,
     setDemo() {
       mode = 'demo'
+      replay = null
       renderer.setPixelRatio(1)
+      renderer.shadowMap.enabled = false
       snap = null
       pred = null
       for (const [id, duck] of ducks) {
@@ -846,7 +1006,9 @@ export async function createWorld(canvas) {
     },
     setMatch(nextId) {
       mode = 'match'
+      replay = null
       renderer.setPixelRatio(pixelCap(simple))
+      if (!phoneScreen()) renderer.shadowMap.enabled = true
       meId = String(nextId)
       pred = null
       orbit = 0
@@ -934,6 +1096,30 @@ export async function createWorld(canvas) {
     setLookDrag(on) { lookDrag = !!on; if (on) aimHold = performance.now() },
     setBehind(on) { lookBehind = !!on },
     setFirstPerson(on) { firstPerson = !!on },
+    loadReplay(frames, field) {
+      mode = 'replay'
+      replay = { frames: frames || [], field, time: 0, playing: true, cheer: 0 }
+      snap = null
+      renderer.setPixelRatio(1)
+      renderer.shadowMap.enabled = false
+      resize()
+    },
+    replayPlaying(on) {
+      if (!replay) return false
+      if (on != null) replay.playing = !!on
+      return !!replay.playing
+    },
+    seekReplay(time) {
+      if (!replay) return 0
+      const end = replay.frames.length ? (replay.frames[replay.frames.length - 1].t || 0) : 0
+      replay.time = Math.max(0, Math.min(end, Number(time) || 0))
+      return replay.time
+    },
+    replayClock() {
+      if (!replay) return { time: 0, end: 0, playing: false }
+      const end = replay.frames.length ? (replay.frames[replay.frames.length - 1].t || 0) : 0
+      return { time: replay.time || 0, end, playing: !!replay.playing }
+    },
     setDriveFollow(fn) { driveFollow = fn },
     snapBehind() {
       const me = shown.get(meId)

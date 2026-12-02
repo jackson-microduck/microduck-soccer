@@ -7,6 +7,7 @@ import {
   rankFor,
   setInput,
   settlePlayers,
+  skipCelebration,
   snapshot,
   step,
 } from '../public/shared/game.js'
@@ -497,8 +498,8 @@ export function createHub(db) {
         live.frames.push({
           t: Math.round(live.match.elapsed * 10) / 10,
           s: [live.match.score.A, live.match.score.B],
-          b: [Math.round(ball.x * 100) / 100, Math.round(ball.z * 100) / 100],
-          p: live.match.players.map((p) => [p.id, Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100, Math.round(p.yaw * 100) / 100, p.anim || 'idle']),
+          b: [Math.round(ball.x * 100) / 100, Math.round(ball.z * 100) / 100, Math.round(ball.y * 100) / 100],
+          p: live.match.players.map((p) => [p.id, Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100, Math.round(p.yaw * 100) / 100, p.anim || 'idle', p.team, p.color || '']),
         })
       }
       const snap = sendSnap ? JSON.stringify(snapshot(live.match, true)) : null
@@ -572,19 +573,24 @@ export function createHub(db) {
       const difficulty = msg.difficulty
       if (!MODES[mode] || ![3, 5].includes(minutes)) return fail(conn, 'Pick 1v1, 2v2, or 3v3 and a 3 or 5 minute match.')
       if (!BOT_DIFFICULTIES.includes(difficulty)) return fail(conn, 'Pick Easy, Medium, or Hard.')
-      if (conn.matchId) return fail(conn, 'You are already in a match.')
+      if (conn.matchId || conn.starting) return fail(conn, 'You are already in a match.')
       leaveQueue(conn)
       leaveRoom(conn)
       conn.wantGoalie = !!msg.goalie && useGoalies(mode, msg.goalies)
-      const live = await beginMatch([conn], {
-        mode,
-        minutes,
-        fill: true,
-        difficulty,
-        botMatch: true,
-        goalies: msg.goalies,
-      })
-      if (!live) return fail(conn, 'Could not start the bot match.')
+      conn.starting = true
+      try {
+        const live = await beginMatch([conn], {
+          mode,
+          minutes,
+          fill: true,
+          difficulty,
+          botMatch: true,
+          goalies: msg.goalies,
+        })
+        if (!live) return fail(conn, 'Could not start the bot match.')
+      } finally {
+        conn.starting = false
+      }
       return
     }
     if (msg.t === 'host') {
@@ -827,10 +833,26 @@ export function createHub(db) {
             p.cmd.mz = 0
             p.cmd.sprint = false
           }
-        }
-        conn.matchId = null
+          conn.matchId = null
+          const still = live.match.players.some((item) => {
+            if (item.bot) return false
+            const other = connOf(item.id)
+            return other && other.matchId === live.id
+          })
+          if (!still && !live.done) {
+            live.match.clock = 0
+            live.match.phase = 'fulltime'
+            live.match.over = true
+            await finish(live)
+          }
+        } else conn.matchId = null
       }
       send(conn.ws, { t: 'left' })
+      return
+    }
+    if (msg.t === 'skip-celebrate') {
+      const live = conn.matchId && matches.get(conn.matchId)
+      if (live && !live.done) skipCelebration(live.match)
       return
     }
     if (msg.t === 'say') {

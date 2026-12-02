@@ -8,18 +8,18 @@ const EMOTES = ['spin', 'quack', 'bob', 'sit', 'glide']
 // once per server tick, so a 3v3 of bots stays light.
 const PROFILES = {
   easy: {
-    move: 0.55,
-    support: 0.42,
-    shootDist: 0.85,
-    aimError: 0.22,
-    passLead: 1.5,
-    slideDist: 0.4,
-    slideAfter: 2.8,
-    spinDist: 0.4,
+    move: 0.32,
+    support: 0.2,
+    shootDist: 0.32,
+    aimError: 0.9,
+    passLead: 4.5,
+    slideDist: 0.22,
+    slideAfter: 9,
+    spinDist: 0.15,
     sprintAt: 99,
-    sprintMin: 70,
-    diveReach: 0.72,
-    shotSpeed: 1.5,
+    sprintMin: 90,
+    diveReach: 0.28,
+    shotSpeed: 4,
   },
   medium: {
     move: 0.78,
@@ -186,7 +186,7 @@ function driveGoalie(match, p, profile, dir) {
   const ball = match.ball
   const line = -dir * (match.length / 2 - 0.4)
   const tx = clamp(ball.x * 0.9, -match.goalW * 0.42, match.goalW * 0.42)
-  moveToward(p, tx, line, 0.9)
+  moveToward(p, tx, line, Math.min(0.9, profile.move + 0.2))
   const towardOwn = dir === 1 ? ball.vz < -profile.shotSpeed : ball.vz > profile.shotSpeed
   const near = Math.hypot(ball.x - p.x, ball.z - p.z) < profile.diveReach
   if (!ball.owner && towardOwn && near && p.diveCd <= 0) p.pressed.dive = true
@@ -198,7 +198,8 @@ function driveGoalie(match, p, profile, dir) {
 
 function driveCarrier(match, p, profile, goalZ, dir) {
   const wobble = Math.sin(hash(p.id) * 0.17 + match.elapsed * 0.8) * profile.aimError
-  const shotX = clamp(wobble, -0.2, 0.2)
+  const wide = profile.aimError > 0.4 ? profile.aimError : 0.2
+  const shotX = clamp(wobble, -wide, wide)
   let teammate = null
   let teammateLead = 0
   const myGoal = Math.abs(goalZ - p.z)

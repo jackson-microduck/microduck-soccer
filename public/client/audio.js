@@ -1,9 +1,18 @@
 let ctx
+const live = []
 
 function context() {
   if (!ctx) ctx = new AudioContext()
   if (ctx.state === 'suspended') ctx.resume()
   return ctx
+}
+
+export function stopAudio() {
+  for (const node of live) {
+    try { node.stop() } catch { /* already stopped */ }
+  }
+  live.length = 0
+  if (ctx && ctx.state === 'running') ctx.suspend()
 }
 
 function tone(freq, dur, type, gain, slide) {
@@ -20,6 +29,11 @@ function tone(freq, dur, type, gain, slide) {
   amp.connect(ac.destination)
   osc.start(t)
   osc.stop(t + dur + 0.02)
+  live.push(osc)
+  osc.onended = () => {
+    const i = live.indexOf(osc)
+    if (i >= 0) live.splice(i, 1)
+  }
 }
 
 export function unlockAudio() {
