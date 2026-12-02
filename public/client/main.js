@@ -2267,16 +2267,30 @@ function updateHud(snap) {
   if (snap.phase === 'celebrate') {
     banner.classList.remove('hidden')
     const mine = me && me.team === snap.celebrateTeam
-    banner.replaceChildren()
-    const title = document.createElement('b')
-    title.textContent = snap.scorerName ? `GOAL · ${shown(null, snap.scorerName)}` : 'GOAL'
-    const sub = document.createElement('div')
-    sub.textContent = mine ? `Celebrate · ${Math.ceil(snap.phaseT)}s` : `Next kickoff · ${Math.ceil(snap.phaseT)}s`
-    const skip = document.createElement('button')
-    skip.type = 'button'
-    skip.textContent = 'Skip'
-    skip.addEventListener('click', () => send({ t: 'skip-celebrate' }))
-    banner.append(title, sub, skip)
+    let skip = banner.querySelector('[data-skip]')
+    if (!skip) {
+      banner.replaceChildren()
+      const title = document.createElement('b')
+      title.id = 'banner-title'
+      const sub = document.createElement('div')
+      sub.id = 'banner-sub'
+      skip = document.createElement('button')
+      skip.type = 'button'
+      skip.dataset.skip = '1'
+      skip.textContent = 'Skip'
+      const fire = (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        send({ t: 'skip-celebrate' })
+      }
+      skip.addEventListener('pointerdown', fire)
+      skip.addEventListener('click', fire)
+      banner.append(title, sub, skip)
+    }
+    const title = banner.querySelector('#banner-title')
+    const sub = banner.querySelector('#banner-sub')
+    if (title) title.textContent = snap.scorerName ? `GOAL · ${shown(null, snap.scorerName)}` : 'GOAL'
+    if (sub) sub.textContent = mine ? `Celebrate · ${Math.ceil(snap.phaseT)}s` : `Next kickoff · ${Math.ceil(snap.phaseT)}s`
   } else if (snap.phase === 'countdown') {
     banner.classList.remove('hidden')
     banner.replaceChildren()

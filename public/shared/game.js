@@ -7,9 +7,9 @@ export const STAMINA_MAX = 100
 export const STAMINA_DRAIN = 36
 export const STAMINA_REGEN = 22
 export const STAMINA_MIN_START = 14
-export const WALK = 1.55
-export const SPRINT = 2.85
-export const SPRINT_BALL = 2.05
+export const WALK = 0.95
+export const SPRINT = 1.78
+export const SPRINT_BALL = 1.24
 export const BALL_R = 0.078
 export const PLAYER_R = 0.11
 export const PICKUP_R = 0.32
@@ -611,7 +611,7 @@ export function integrateMover(p, dt, match) {
     p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-turn * dt))
     const tvx = mx * speed
     const tvz = mz * speed
-    const k = 1 - Math.exp((ballOwned ? -16 : -14) * sens * dt)
+    const k = 1 - Math.exp((ballOwned ? -13 : -11) * sens * dt)
     p.vx += (tvx - p.vx) * k
     p.vz += (tvz - p.vz) * k
   }
@@ -921,7 +921,7 @@ function updateAnims(match, dt) {
     else if (match.phase === 'celebrate' && p.team === match.celebrateTeam) p.anim = 'cheer'
     else {
       const spd = hypot(p.vx, p.vz)
-      if (spd > 1.9) p.anim = 'sprint'
+      if (spd > 1.35) p.anim = 'sprint'
       else if (spd > 0.25) p.anim = 'walk'
       else p.anim = 'idle'
     }

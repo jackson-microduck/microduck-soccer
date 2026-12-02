@@ -370,7 +370,6 @@ body.phone #leave-btn { left: calc(env(safe-area-inset-left, 0px) + 36px); }
 .replay-stage canvas { width: 100%; height: 100%; display: block; }
 .replay-controls { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .replay-controls input[type="range"] { flex: 1; }
-#banner button { margin-top: 8px; }
 @media (max-width: 720px) {
   .replay-stage { height: 220px; }
 }
@@ -451,8 +450,18 @@ body.phone #view-lock, body.phone #snap-cam { left: calc(env(safe-area-inset-lef
   text-align: center;
   min-width: 180px;
   box-shadow: var(--shadow);
+  z-index: 40;
+  pointer-events: auto;
 }
 #banner b { display: block; font-family: Fraunces, Georgia, serif; font-size: 1.6rem; }
+#banner button {
+  pointer-events: auto;
+  position: relative;
+  z-index: 41;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 8px 22px;
+}
 #credit {
   position: absolute;
   bottom: max(6px, env(safe-area-inset-bottom));
@@ -669,7 +678,8 @@ body.playing { overflow: hidden; padding: 0; touch-action: none; }
   z-index: 6;
   pointer-events: none;
 }
-.scorebug, #power, .icon-btn, #banner { z-index: 6; }
+.scorebug, #power, .icon-btn { z-index: 6; }
+#banner { z-index: 40; pointer-events: auto; }
 #stick, #pad { z-index: 6; }
 body.phone #stick,
 body.touch #stick,

@@ -402,34 +402,72 @@ function buildField(length, width, goalW, goalH, simple) {
 
 function addCrowd(group, length, width) {
   const low = phoneScreen()
-  const count = low ? 18 : 36
+  const tiers = 3
+  const depth = 0.34
+  const rise = 0.24
+  const hw = width / 2
+  const hl = length / 2
+  const concrete = new THREE.MeshLambertMaterial({ color: '#c5cedb' })
+  const seat = new THREE.MeshLambertMaterial({ color: '#8ea0b8' })
+  const spots = []
+  const addDeck = (w, d, x, y, z) => {
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, d), concrete)
+    deck.position.set(x, y, z)
+    group.add(deck)
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.025, d * 0.72), seat)
+    pad.position.set(x, y + 0.04, z)
+    group.add(pad)
+  }
+  for (const side of [-1, 1]) {
+    for (let t = 0; t < tiers; t++) {
+      const x = side * (hw + 0.28 + t * depth)
+      const y = 0.42 + t * rise
+      addDeck(depth * 0.92, length + 0.2, x, y, 0)
+      const seats = low ? 4 : 6
+      for (let s = 0; s < seats; s++) {
+        const z = ((s + 0.5) / seats - 0.5) * length * 0.86
+        spots.push({ x, y: y + 0.1, z, phase: spots.length * 0.61 })
+      }
+    }
+  }
+  for (const end of [-1, 1]) {
+    for (let t = 0; t < tiers; t++) {
+      const z = end * (hl + 0.28 + t * depth)
+      const y = 0.42 + t * rise
+      const flank = Math.max(0.45, (width - 0.9) / 2)
+      for (const side of [-1, 1]) {
+        const x = side * (flank / 2 + 0.15)
+        addDeck(flank, depth * 0.92, x, y, z)
+        const seats = low ? 1 : 2
+        for (let s = 0; s < seats; s++) {
+          const sx = x + (s - (seats - 1) / 2) * 0.28
+          spots.push({ x: sx, y: y + 0.1, z, phase: spots.length * 0.61 })
+        }
+      }
+    }
+  }
+  const count = spots.length
   const body = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.062, low ? 6 : 8, low ? 4 : 6),
+    new THREE.SphereGeometry(0.055, low ? 6 : 8, low ? 4 : 6),
     new THREE.MeshLambertMaterial({ color: '#ffffff' }),
     count,
   )
   const head = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.038, low ? 5 : 7, low ? 4 : 5),
+    new THREE.SphereGeometry(0.034, low ? 5 : 7, low ? 4 : 5),
     new THREE.MeshLambertMaterial({ color: '#ffe0c2' }),
     count,
   )
   const palette = [0xff6a1a, 0x3c92ff, 0xffd166, 0x7bd15c, 0xc084fc, 0xf4f7fb, 0xff8fab]
-  const spots = []
   const color = new THREE.Color()
   const dummy = new THREE.Object3D()
   for (let i = 0; i < count; i++) {
-    const side = i % 2 === 0 ? -1 : 1
-    const row = (i >> 1) % 2
-    const along = ((Math.floor(i / 2) / Math.ceil(count / 2)) - 0.5) * length * 0.84
-    const x = side * (width / 2 + 0.36 + row * 0.15)
-    const z = along
-    spots.push({ x, z, phase: i * 0.57 })
+    const spot = spots[i]
     color.setHex(palette[i % palette.length])
     body.setColorAt(i, color)
-    dummy.position.set(x, 0.07, z)
+    dummy.position.set(spot.x, spot.y, spot.z)
     dummy.updateMatrix()
     body.setMatrixAt(i, dummy.matrix)
-    dummy.position.y = 0.15
+    dummy.position.y = spot.y + 0.08
     dummy.updateMatrix()
     head.setMatrixAt(i, dummy.matrix)
   }
@@ -696,12 +734,13 @@ export async function createWorld(canvas) {
     for (let i = 0; i < crowd.spots.length; i++) {
       const spot = crowd.spots[i]
       const hop = Math.abs(Math.sin(demoT * speed + spot.phase)) * amp
-      fanDummy.position.set(spot.x, 0.07 + hop, spot.z)
+      const base = spot.y || 0.1
+      fanDummy.position.set(spot.x, base + hop, spot.z)
       fanDummy.scale.set(1, 1 + hop * 2, 1)
       fanDummy.rotation.set(0, 0, 0)
       fanDummy.updateMatrix()
       crowd.body.setMatrixAt(i, fanDummy.matrix)
-      fanDummy.position.y = 0.15 + hop
+      fanDummy.position.y = base + 0.08 + hop
       fanDummy.scale.set(1, 1, 1)
       fanDummy.updateMatrix()
       crowd.head.setMatrixAt(i, fanDummy.matrix)
