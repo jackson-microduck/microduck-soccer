@@ -1,6 +1,6 @@
 import { createWorld, graphicsIsLow } from './world.js'
 import { badgeDataUrl, mountLogoStudio, safeLogo } from './logo.js'
-import { playGoal, playKick, playQuack, playWhistle, stopAudio, unlockAudio } from './audio.js'
+import { cheerCrowd, playGoal, playKick, playQuack, playWhistle, startCrowd, stopAudio, unlockAudio } from './audio.js'
 import { GOAL_H, GOAL_W, MODES, cameraMove, rankFor } from '/shared/game.js'
 import { thumbVector } from './thumb.js'
 
@@ -272,6 +272,7 @@ function onNet(msg) {
     for (const event of msg.events || []) {
       if (event.type === 'goal') {
         playGoal()
+        cheerCrowd()
         world.celebrate({ x: state.snap?.ball?.x || 0, z: state.snap?.ball?.z || 0 })
       } else if (event.type === 'play' || event.type === 'kickoff') playWhistle()
       else if (event.type === 'steal') toast(`${event.by} stole the ball`)
@@ -2603,6 +2604,7 @@ function enterMatch(msg) {
   world.pushSnap(msg.snap, currentStick())
   updateHud(msg.snap)
   playWhistle()
+  startCrowd()
 }
 
 function flushInput() {

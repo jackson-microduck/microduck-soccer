@@ -403,75 +403,86 @@ function buildField(length, width, goalW, goalH, simple) {
 function addCrowd(group, length, width) {
   const low = phoneScreen()
   const tiers = 3
-  const depth = 0.34
-  const rise = 0.24
+  const depth = 0.36
+  const rise = 0.3
+  const gap = low ? 0.4 : 0.26
   const hw = width / 2
   const hl = length / 2
   const concrete = new THREE.MeshLambertMaterial({ color: '#c5cedb' })
   const seat = new THREE.MeshLambertMaterial({ color: '#8ea0b8' })
   const spots = []
   const addDeck = (w, d, x, y, z) => {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, d), concrete)
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), concrete)
     deck.position.set(x, y, z)
     group.add(deck)
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.025, d * 0.72), seat)
-    pad.position.set(x, y + 0.04, z)
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.03, d * 0.78), seat)
+    pad.position.set(x, y + 0.05, z)
     group.add(pad)
+  }
+  const fill = (x0, z0, alongZ, span) => {
+    const n = Math.max(2, Math.floor(span / gap))
+    for (let s = 0; s < n; s++) {
+      const u = (s + 0.5) / n - 0.5
+      spots.push({
+        x: alongZ ? x0 : x0 + u * span,
+        z: alongZ ? z0 + u * span : z0,
+        phase: spots.length * 0.47,
+      })
+    }
   }
   for (const side of [-1, 1]) {
     for (let t = 0; t < tiers; t++) {
-      const x = side * (hw + 0.28 + t * depth)
-      const y = 0.42 + t * rise
-      addDeck(depth * 0.92, length + 0.2, x, y, 0)
-      const seats = low ? 4 : 6
-      for (let s = 0; s < seats; s++) {
-        const z = ((s + 0.5) / seats - 0.5) * length * 0.86
-        spots.push({ x, y: y + 0.1, z, phase: spots.length * 0.61 })
-      }
+      const x = side * (hw + 0.34 + t * depth)
+      const y = 0.96 + t * rise
+      addDeck(depth * 0.9, length + 0.3, x, y, 0)
+      const before = spots.length
+      fill(x, 0, true, length * 0.9)
+      for (let i = before; i < spots.length; i++) spots[i].y = y + 0.14
     }
   }
   for (const end of [-1, 1]) {
     for (let t = 0; t < tiers; t++) {
-      const z = end * (hl + 0.28 + t * depth)
-      const y = 0.42 + t * rise
-      const flank = Math.max(0.45, (width - 0.9) / 2)
+      const z = end * (hl + 0.34 + t * depth)
+      const y = 0.96 + t * rise
+      const flank = Math.max(0.5, (width - 0.95) / 2)
       for (const side of [-1, 1]) {
-        const x = side * (flank / 2 + 0.15)
-        addDeck(flank, depth * 0.92, x, y, z)
-        const seats = low ? 1 : 2
-        for (let s = 0; s < seats; s++) {
-          const sx = x + (s - (seats - 1) / 2) * 0.28
-          spots.push({ x: sx, y: y + 0.1, z, phase: spots.length * 0.61 })
-        }
+        const x = side * (flank / 2 + 0.12)
+        addDeck(flank, depth * 0.9, x, y, z)
+        const before = spots.length
+        fill(x, z, false, flank * 0.86)
+        for (let i = before; i < spots.length; i++) spots[i].y = y + 0.14
       }
     }
   }
   const count = spots.length
   const body = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.055, low ? 6 : 8, low ? 4 : 6),
+    new THREE.SphereGeometry(0.078, low ? 6 : 8, low ? 5 : 6),
     new THREE.MeshLambertMaterial({ color: '#ffffff' }),
     count,
   )
   const head = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.034, low ? 5 : 7, low ? 4 : 5),
-    new THREE.MeshLambertMaterial({ color: '#ffe0c2' }),
+    new THREE.SphereGeometry(0.05, low ? 5 : 7, low ? 4 : 5),
+    new THREE.MeshLambertMaterial({ color: '#ffffff' }),
     count,
   )
-  const palette = [0xff6a1a, 0x3c92ff, 0xffd166, 0x7bd15c, 0xc084fc, 0xf4f7fb, 0xff8fab]
   const color = new THREE.Color()
   const dummy = new THREE.Object3D()
   for (let i = 0; i < count; i++) {
     const spot = spots[i]
-    color.setHex(palette[i % palette.length])
+    color.setHSL(((i * 47) % 360) / 360, 0.82, 0.54)
     body.setColorAt(i, color)
+    color.setHSL(((i * 47) % 360) / 360, 0.7, 0.66)
+    head.setColorAt(i, color)
     dummy.position.set(spot.x, spot.y, spot.z)
+    dummy.scale.set(1, 1, 1)
     dummy.updateMatrix()
     body.setMatrixAt(i, dummy.matrix)
-    dummy.position.y = spot.y + 0.08
+    dummy.position.y = spot.y + 0.1
     dummy.updateMatrix()
     head.setMatrixAt(i, dummy.matrix)
   }
   if (body.instanceColor) body.instanceColor.needsUpdate = true
+  if (head.instanceColor) head.instanceColor.needsUpdate = true
   group.add(body, head)
   group.userData.crowd = { body, head, spots }
 }

@@ -1,4 +1,6 @@
 let ctx
+let master
+let crowd
 const live = []
 
 function context() {
@@ -7,7 +9,18 @@ function context() {
   return ctx
 }
 
+function output() {
+  const ac = context()
+  if (!master) {
+    master = ac.createGain()
+    master.gain.value = 1
+    master.connect(ac.destination)
+  }
+  return master
+}
+
 export function stopAudio() {
+  stopCrowd()
   for (const node of live) {
     try { node.stop() } catch { /* already stopped */ }
   }
@@ -26,7 +39,7 @@ function tone(freq, dur, type, gain, slide) {
   amp.gain.setValueAtTime(gain, t)
   amp.gain.exponentialRampToValueAtTime(0.001, t + dur)
   osc.connect(amp)
-  amp.connect(ac.destination)
+  amp.connect(output())
   osc.start(t)
   osc.stop(t + dur + 0.02)
   live.push(osc)
@@ -62,4 +75,54 @@ export function playQuack() {
 
 export function playTap() {
   tone(440, 0.05, 'sine', 0.03, 660)
+}
+
+export function startCrowd() {
+  const ac = context()
+  if (crowd) return
+  const seconds = 2
+  const buffer = ac.createBuffer(1, ac.sampleRate * seconds, ac.sampleRate)
+  const data = buffer.getChannelData(0)
+  let brown = 0
+  for (let i = 0; i < data.length; i++) {
+    const white = Math.random() * 2 - 1
+    brown = (brown + 0.02 * white) / 1.02
+    data[i] = brown * 3.2
+  }
+  const src = ac.createBufferSource()
+  src.buffer = buffer
+  src.loop = true
+  const filter = ac.createBiquadFilter()
+  filter.type = 'bandpass'
+  filter.frequency.value = 480
+  filter.Q.value = 0.55
+  const gain = ac.createGain()
+  gain.gain.value = 0.035
+  src.connect(filter)
+  filter.connect(gain)
+  gain.connect(output())
+  src.start()
+  crowd = { src, gain, filter }
+}
+
+export function cheerCrowd() {
+  if (!crowd || !ctx) return
+  const now = ctx.currentTime
+  const gain = crowd.gain.gain
+  gain.cancelScheduledValues(now)
+  gain.setValueAtTime(Math.max(0.035, gain.value), now)
+  gain.linearRampToValueAtTime(0.14, now + 0.08)
+  gain.linearRampToValueAtTime(0.035, now + 2.6)
+  const freq = crowd.filter.frequency
+  freq.cancelScheduledValues(now)
+  freq.setValueAtTime(freq.value, now)
+  freq.linearRampToValueAtTime(980, now + 0.08)
+  freq.linearRampToValueAtTime(480, now + 2.6)
+}
+
+export function stopCrowd() {
+  if (!crowd) return
+  try { crowd.src.stop() } catch { /* already stopped */ }
+  try { crowd.gain.disconnect() } catch { /* already gone */ }
+  crowd = null
 }
