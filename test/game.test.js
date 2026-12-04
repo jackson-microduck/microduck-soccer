@@ -280,11 +280,15 @@ test('defenders wait at kickoff and spots rotate', () => {
   step(match, 0.2)
   assert.equal(defender.z, before)
   defender.wait = 0
-  const ax = match.players.filter((p) => p.team === 'A').map((p) => p.x)
+  const ax = match.players.filter((p) => p.team === 'A').map((p) => ({ id: p.id, x: p.x, z: p.z }))
+  const ownerBefore = match.ball.owner
   match.spotT = 19.96
   step(match, 0.05)
-  const after = match.players.filter((p) => p.team === 'A').map((p) => p.x)
-  assert.notDeepEqual(after, ax)
+  const after = match.players.filter((p) => p.team === 'A').map((p) => ({ id: p.id, x: p.x, z: p.z }))
+  assert.deepEqual(after, ax)
+  const next = match.players.find((p) => p.id === match.ball.owner)
+  assert.notEqual(match.ball.owner, ownerBefore)
+  assert.equal(next.team, 'A')
 })
 
 test('a shot from the side still travels toward the crosshair point', () => {

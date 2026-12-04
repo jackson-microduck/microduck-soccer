@@ -313,7 +313,10 @@ function placeKickoff(match, team) {
     })
   }
   const kickers = match.players.filter((p) => p.team === team && !p.goalie)
-  const kicker = kickers[0] || match.players.find((p) => p.team === team)
+  if (!match.kickIndex) match.kickIndex = { A: 0, B: 0 }
+  const turn = match.kickIndex[team] || 0
+  const kicker = kickers[turn % Math.max(1, kickers.length)] || match.players.find((p) => p.team === team)
+  match.kickIndex[team] = turn + 1
   const ball = match.ball
   ball.owner = kicker.id
   ball.vx = ball.vy = ball.vz = 0
@@ -682,6 +685,22 @@ function clampPlayers(match) {
   }
 }
 
+function shareBall(match) {
+  const owner = match.ball.owner ? playerById(match, match.ball.owner) : null
+  if (!owner) return
+  const mates = match.players
+    .filter((p) => p.team === owner.team)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+  if (mates.length < 2) return
+  const at = mates.findIndex((p) => p.id === owner.id)
+  const next = mates[at < 0 ? 0 : (at + 1) % mates.length]
+  if (!next || next.id === owner.id) return
+  match.ball.owner = next.id
+  match.ball.vx = match.ball.vy = match.ball.vz = 0
+  match.ball.lastPass = { id: owner.id, team: owner.team, t: match.elapsed }
+  stickBall(match, next)
+}
+
 function stickBall(match, p) {
   const ball = match.ball
   const yaw = Number.isFinite(p.cmd.aim) ? p.cmd.aim : p.yaw
@@ -1002,20 +1021,7 @@ export function step(match, dt) {
   match.spotT = (match.spotT || 0) + dtUse
   if (match.spotT >= 20) {
     match.spotT = 0
-    for (const side of ['A', 'B']) {
-      const group = match.players.filter((p) => p.team === side)
-      if (group.length < 2) continue
-      const spots = group.map((p) => ({ x: p.x, z: p.z }))
-      group.forEach((p, i) => {
-        const spot = spots[(i + 1) % group.length]
-        p.x = spot.x
-        p.z = spot.z
-        p.vx = 0
-        p.vz = 0
-      })
-    }
-    const owner = match.ball.owner ? playerById(match, match.ball.owner) : null
-    if (owner) stickBall(match, owner)
+    shareBall(match)
   }
 
   for (const p of match.players) {
