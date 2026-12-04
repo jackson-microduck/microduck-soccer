@@ -2372,8 +2372,8 @@ function readPad() {
     break
   }
   const mag = Math.hypot(x, y)
-  if (mag <= 0.28) return { x: 0, y: 0 }
-  const strength = Math.min(1, (mag - 0.28) / 0.72)
+  if (mag <= 0.15) return { x: 0, y: 0 }
+  const strength = Math.min(1, (mag - 0.15) / 0.85)
   return { x: (x / mag) * strength, y: (y / mag) * strength }
 }
 
@@ -2466,11 +2466,6 @@ function currentStick() {
   if (keys.has('KeyS') || keys.has('ArrowDown')) forward -= 1
   if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1
   if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1
-  if (!joy.active || Math.hypot(joy.x, joy.y) < 0.08) {
-    joy.x = 0
-    joy.y = 0
-    joy.sprint = false
-  }
   if (joy.active) {
     forward += -joy.y
     strafe += joy.x
@@ -2730,22 +2725,14 @@ function setupInput() {
     knob.style.top = `${max - knobR + ny * reach}px`
   }
   const hideStick = () => {
-    const held = joy.id
     joy.x = 0
     joy.y = 0
     joy.sprint = false
     stick.dataset.sprint = '0'
     joy.active = false
     joy.id = null
-    if (held != null) {
-      try { matchEl.releasePointerCapture(held) } catch { /* already released */ }
-    }
     stick.classList.remove('live')
     placeKnob(0, 0, 0)
-    look.drag = false
-    look.held = false
-    look.id = null
-    world?.setLookDrag(false)
     flushInput()
   }
   const onLeftThumb = (e) => {
@@ -2768,7 +2755,6 @@ function setupInput() {
     stick.style.top = `${e.clientY - box.top - size / 2}px`
     stick.classList.add('live')
     placeKnob(0, 0, 0)
-    try { matchEl.setPointerCapture(e.pointerId) } catch { /* the touch can still track */ }
     flushInput()
   }
   const onThumbMove = (e) => {
@@ -2785,9 +2771,7 @@ function setupInput() {
     flushInput()
   }
   const onThumbEnd = (e) => {
-    if (!joy.active) return
-    if (e && e.type !== 'lostpointercapture' && e.pointerId != null && e.pointerId !== joy.id) return
-    look.held = false
+    if (!joy.active || (e.pointerId != null && e.pointerId !== joy.id)) return
     hideStick()
   }
   const onRightLook = (e) => {
@@ -2824,9 +2808,6 @@ function setupInput() {
   window.addEventListener('pointermove', onThumbMove, { passive: false })
   window.addEventListener('pointerup', onThumbEnd)
   window.addEventListener('pointercancel', onThumbEnd)
-  matchEl.addEventListener('pointerup', onThumbEnd)
-  matchEl.addEventListener('pointercancel', onThumbEnd)
-  matchEl.addEventListener('lostpointercapture', onThumbEnd)
   matchEl.addEventListener('mousemove', (e) => {
     if (state.screen !== 'match') return
     if (!e.movementX || charge) return
