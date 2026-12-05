@@ -568,6 +568,78 @@ function retint(root, low) {
   })
 }
 
+const SKIES = {
+  '1v1': { top: '#7ec8ff', horizon: '#e7f6ff', fog: '#d7ecff', hemi: '#fff8ee', ground: '#c9a27a', sun: '#fffaf2', sunI: 1.45 },
+  '2v2': { top: '#ff7a3a', horizon: '#ffd7a8', fog: '#ffc49a', hemi: '#ffe0c2', ground: '#c4784a', sun: '#ffb060', sunI: 1.15 },
+  '3v3': { top: '#070d22', horizon: '#243056', fog: '#1a2444', hemi: '#8aa0d0', ground: '#141018', sun: '#9bb4ff', sunI: 0.45, stars: true },
+  '4v4': { top: '#4a2d78', horizon: '#f0a0c8', fog: '#c48ab0', hemi: '#f0c8e0', ground: '#6a4030', sun: '#ffd0e8', sunI: 0.85 },
+  '5v5': { top: '#3ec0ff', horizon: '#fff4c4', fog: '#d8f2ff', hemi: '#fffef4', ground: '#d8c090', sun: '#fff6c8', sunI: 1.65 },
+}
+
+function skyGradient(top, horizon) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 4
+  canvas.height = 128
+  const g = canvas.getContext('2d')
+  const grad = g.createLinearGradient(0, 0, 0, 128)
+  grad.addColorStop(0, top)
+  grad.addColorStop(0.58, horizon)
+  grad.addColorStop(1, horizon)
+  g.fillStyle = grad
+  g.fillRect(0, 0, 4, 128)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function crestTexture(src, name, color) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const g = canvas.getContext('2d')
+  const letters = String(name || 'Club').trim().split(/\s+/).map((word) => word[0] || '').join('').slice(0, 3).toUpperCase() || 'C'
+  const paint = () => {
+    g.clearRect(0, 0, 128, 128)
+    g.fillStyle = color
+    g.beginPath()
+    g.arc(64, 64, 56, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = '#fff'
+    g.font = '700 46px sans-serif'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText(letters, 64, 68)
+  }
+  paint()
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  if (src && typeof src === 'string') {
+    const img = new Image()
+    img.onload = () => {
+      g.clearRect(0, 0, 128, 128)
+      g.save()
+      g.beginPath()
+      g.arc(64, 64, 56, 0, Math.PI * 2)
+      g.clip()
+      g.drawImage(img, 10, 10, 108, 108)
+      g.restore()
+      tex.needsUpdate = true
+    }
+    img.src = src
+  }
+  return tex
+}
+
+function addCrest(group, src, name, color, x, z) {
+  const mesh = new THREE.Mesh(
+    new THREE.CircleGeometry(0.38, 24),
+    new THREE.MeshBasicMaterial({ map: crestTexture(src, name, color), transparent: true, opacity: 0.62, depthWrite: false }),
+  )
+  mesh.rotation.x = -Math.PI / 2
+  mesh.position.set(x, 0.021, z)
+  group.add(mesh)
+}
+
 export async function createWorld(canvas) {
   let simple = graphicsIsLow()
   let renderer = makeRenderer(canvas, simple)
@@ -575,7 +647,8 @@ export async function createWorld(canvas) {
   scene.background = new THREE.Color('#d7ecff')
   scene.fog = new THREE.Fog('#d7ecff', 14, 36)
   const camera = new THREE.PerspectiveCamera(52, 1, 0.05, 40)
-  scene.add(new THREE.HemisphereLight('#fff8ee', '#c9a27a', 1.25))
+  const hemi = new THREE.HemisphereLight('#fff8ee', '#c9a27a', 1.25)
+  scene.add(hemi)
   const sun = new THREE.DirectionalLight('#fffaf2', 1.45)
   sun.position.set(4, 8, 3)
   if (!phoneScreen()) {
@@ -590,6 +663,42 @@ export async function createWorld(canvas) {
     renderer.shadowMap.enabled = true
   }
   scene.add(sun)
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(28, 16, 10),
+    new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false }),
+  )
+  scene.add(sky)
+  const starPos = new Float32Array(70 * 3)
+  for (let i = 0; i < 70; i++) {
+    const th = (i * 2.4) % (Math.PI * 2)
+    const ph = (i % 9) / 9
+    starPos[i * 3] = Math.cos(th) * (10 + ph * 12)
+    starPos[i * 3 + 1] = 7 + ph * 14
+    starPos[i * 3 + 2] = Math.sin(th) * (10 + ph * 12)
+  }
+  const stars = new THREE.Points(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(starPos, 3)),
+    new THREE.PointsMaterial({ color: '#fff8e8', size: 0.14, sizeAttenuation: true }),
+  )
+  stars.visible = false
+  scene.add(stars)
+  let skyMode = ''
+  function applySky(mode) {
+    const id = SKIES[mode] ? mode : '1v1'
+    if (skyMode === id) return
+    skyMode = id
+    const mood = SKIES[id]
+    scene.fog.color.set(mood.fog)
+    scene.background = new THREE.Color(mood.fog)
+    hemi.color.set(mood.hemi)
+    hemi.groundColor.set(mood.ground)
+    sun.color.set(mood.sun)
+    sun.intensity = mood.sunI
+    if (sky.material.map) sky.material.map.dispose()
+    sky.material.map = skyGradient(mood.top, mood.horizon)
+    sky.material.needsUpdate = true
+    stars.visible = !!mood.stars
+  }
   const { geoms, kin } = await loadRig()
   let field = null
   let fieldKey = ''
@@ -707,10 +816,16 @@ export async function createWorld(canvas) {
   }
 
   function ensureField(spec) {
-    const key = `${spec.length}:${spec.width}:${spec.goalW}:${spec.goalH}`
+    applySky(spec.mode)
+    const key = `${spec.length}:${spec.width}:${spec.goalW}:${spec.goalH}:${spec.mode || ''}:${spec.clubMatch ? 1 : 0}:${spec.homeLogo || ''}:${spec.awayLogo || ''}`
     if (key === fieldKey) return
     if (field) scene.remove(field)
     field = buildField(spec.length, spec.width, spec.goalW, spec.goalH, simple)
+    if (spec.clubMatch) {
+      const hl = spec.length / 2
+      addCrest(field, spec.homeLogo, spec.homeName, '#ff7a2e', 0, -hl + 1.35)
+      addCrest(field, spec.awayLogo, spec.awayName, '#3c92ff', 0, hl - 1.35)
+    }
     scene.add(field)
     fieldKey = key
   }
@@ -828,7 +943,7 @@ export async function createWorld(canvas) {
         return
       }
       demoStamp = now
-      ensureField({ length: 7, width: 4.2, goalW: GOAL_W, goalH: GOAL_H })
+      ensureField({ length: 7, width: 4.2, goalW: GOAL_W, goalH: GOAL_H, mode: '1v1' })
       const duck = ensureDuck({ id: 'demo', name: 'Microduck', team: 'A', color: '#ff6a1a', x: 0, z: 0, yaw: 0 })
       const anims = ['idle', 'walk', 'kick', 'spin', 'quack', 'bob', 'sit', 'glide']
       const anim = anims[Math.floor(demoT / 2.2) % anims.length]
@@ -841,7 +956,15 @@ export async function createWorld(canvas) {
       camera.position.set(Math.sin(yaw) * -dist, 0.62, Math.cos(yaw) * -dist)
       camera.lookAt(0.05, 0.14, 0.12)
     } else if (snap) {
-      ensureField(snap.field)
+      ensureField({
+        ...snap.field,
+        mode: snap.mode,
+        clubMatch: !!snap.clubMatch,
+        homeLogo: snap.homeLogo,
+        awayLogo: snap.awayLogo,
+        homeName: snap.homeName,
+        awayName: snap.awayName,
+      })
       const ids = new Set(snap.players.map((p) => p.id))
       for (const [id, duck] of ducks) {
         if (!ids.has(id)) {
@@ -894,16 +1017,11 @@ export async function createWorld(canvas) {
         const usePred = mine && pred && !me.stun && snap.phase === 'play' && ['idle', 'walk', 'sprint'].includes(p.anim)
         if (usePred) {
           const gap = Math.hypot(pred.x - me.x, pred.z - me.z)
-          const stopped = Math.hypot(pred.cmd.mx || 0, pred.cmd.mz || 0) < 0.05
-          if (stopped) {
-            pred.vx = 0
-            pred.vz = 0
-          }
-          if ((!stopped && gap > 0.08) || gap > 0.7) {
-            const k = gap > 2 ? 3.2 : 10
+          if (gap > 0.45) {
+            const k = gap > 1.8 ? 2.4 : 3.6
             pred.x = damp(pred.x, me.x, k, dt)
             pred.z = damp(pred.z, me.z, k, dt)
-            pred.yaw = dampAngle(pred.yaw, me.yaw, stopped ? 6 : k, dt)
+            pred.yaw = dampAngle(pred.yaw, me.yaw, 4, dt)
           }
           view.x = pred.x
           view.z = pred.z

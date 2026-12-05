@@ -5,15 +5,15 @@ export const CELEBRATION_SECONDS = 8
 export const COUNTDOWN_SECONDS = 1.25
 export const STAMINA_MAX = 100
 export const STAMINA_DRAIN = 36
-export const STAMINA_REGEN = 22
-export const STAMINA_MIN_START = 14
+export const STAMINA_REGEN = 34
+export const STAMINA_MIN_START = 8
 export const WALK = 0.95
 export const SPRINT = 1.78
-export const SPRINT_BALL = 1.24
+export const SPRINT_BALL = 1.42
 export const BALL_R = 0.078
 export const PLAYER_R = 0.11
 export const PICKUP_R = 0.32
-export const DRIBBLE = 0.18
+export const DRIBBLE = 0.13
 export const SPIN_GRACE = 0.28
 export const GOAL_W = 0.71
 export const GOAL_H = 0.44
@@ -555,7 +555,7 @@ export function integrateMover(p, dt, match) {
   const frozen = p.stun > 0 || !match || (match.phase === 'celebrate' && p.team !== match.celebrateTeam)
   let mx = frozen ? 0 : p.cmd.mx
   let mz = frozen ? 0 : p.cmd.mz
-  if (Math.hypot(mx, mz) < 0.12) {
+  if (Math.hypot(mx, mz) < 0.04) {
     mx = 0
     mz = 0
   }
@@ -589,8 +589,13 @@ export function integrateMover(p, dt, match) {
     p.sprinting = false
     p.stamina = Math.min(STAMINA_MAX, p.stamina + STAMINA_REGEN * dt * 0.35)
   } else if (mx === 0 && mz === 0) {
-    p.vx = 0
-    p.vz = 0
+    const brake = 1 - Math.exp(-38 * dt)
+    p.vx += (0 - p.vx) * brake
+    p.vz += (0 - p.vz) * brake
+    if (Math.hypot(p.vx, p.vz) < 0.04) {
+      p.vx = 0
+      p.vz = 0
+    }
     p.sprinting = false
     if (!frozen) p.stamina = Math.min(STAMINA_MAX, p.stamina + STAMINA_REGEN * dt)
   } else if (frozen) {
@@ -610,11 +615,11 @@ export function integrateMover(p, dt, match) {
     const speed = p.sprinting ? (ballOwned ? SPRINT_BALL : SPRINT) : WALK
     const sens = clamp(p.cmd.sens || 1, 0.4, 1.3)
     const targetYaw = Math.atan2(mx, mz)
-    const turn = (ballOwned ? 22 : 18) * sens
+    const turn = 16 * sens
     p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-turn * dt))
     const tvx = mx * speed
     const tvz = mz * speed
-    const k = 1 - Math.exp((ballOwned ? -13 : -11) * sens * dt)
+    const k = 1 - Math.exp(-24 * dt)
     p.vx += (tvx - p.vx) * k
     p.vz += (tvz - p.vz) * k
   }
@@ -1182,6 +1187,7 @@ export function snapshot(match, lite = false) {
     homeLogo: match.homeLogo,
     awayLogo: match.awayLogo,
     clubName: match.clubName,
+    clubMatch: !!(match.homeClubId && match.awayClubId),
     difficulty: match.difficulty || null,
     goalies: false,
     field,
