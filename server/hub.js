@@ -23,6 +23,30 @@ function sameId(a, b) {
 
 const TICK = 1 / 60
 
+function specPacket(match) {
+  const r = (n) => Math.round(n * 100) / 100
+  return JSON.stringify({
+    t: 'spec',
+    id: match.id,
+    mode: match.mode,
+    phase: match.phase,
+    score: match.score,
+    field: { length: match.length, width: match.width, goalW: match.goalW, goalH: match.goalH },
+    ball: { x: r(match.ball.x), y: r(match.ball.y), z: r(match.ball.z) },
+    players: match.players.map((p) => ({
+      id: p.id, x: r(p.x), z: r(p.z), yaw: r(p.yaw), anim: p.anim, team: p.team, color: p.color, name: p.name,
+    })),
+  })
+}
+
+async function saveRecording(db, record) {
+  const packed = zlib.gzipSync(Buffer.from(JSON.stringify({ frames: record.frames, chat: record.chat }))).toString('base64')
+  await db.prepare(
+    `INSERT INTO match_recordings (match_key, mode, played_at, usernames, user_ids, score_home, score_away, data, match_code)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(record.id, record.mode, new Date().toISOString(), record.names, record.ids, record.home, record.away, packed, record.code)
+}
+
 function freshMatchCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   let code = 'MD-'
@@ -411,6 +435,13 @@ export function createHub(db) {
   async function finish(live) {
     if (live.done) return
     live.done = true
+    if (live.watchers && live.watchers.size) {
+      const end = JSON.stringify({ t: 'spec-end', id: live.id })
+      for (const watcher of live.watchers) {
+        if (watcher.readyState === 1) watcher.send(end)
+      }
+      live.watchers.clear()
+    }
     const settled = settlePlayers(live.match)
     await touchFriendPlay(db, settled.filter((p) => !p.bot).map((p) => p.id))
     await persistResult(db, {
@@ -419,26 +450,22 @@ export function createHub(db) {
       score: live.match.score,
       players: settled,
     })
-    try {
-      const humans = settled.filter((p) => !p.bot)
-      const packed = zlib.gzipSync(Buffer.from(JSON.stringify({ frames: live.frames || [], chat: live.chat || [] }))).toString('base64')
-      await db.prepare(
-        `INSERT INTO match_recordings (match_key, mode, played_at, usernames, user_ids, score_home, score_away, data, match_code)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        live.id,
-        live.match.mode,
-        new Date().toISOString(),
-        humans.map((p) => p.name).join(',').toLowerCase(),
-        humans.map((p) => Number(p.id)).join(','),
-        live.match.score.A | 0,
-        live.match.score.B | 0,
-        packed,
-        live.match.matchCode || null,
-      )
-    } catch (err) {
-      console.error('recording', err)
+    const frames = live.frames || []
+    const chat = live.chat || []
+    const record = {
+      id: live.id,
+      mode: live.match.mode,
+      names: settled.filter((p) => !p.bot).map((p) => p.name).join(',').toLowerCase(),
+      ids: settled.filter((p) => !p.bot).map((p) => Number(p.id)).join(','),
+      home: live.match.score.A | 0,
+      away: live.match.score.B | 0,
+      code: live.match.matchCode || null,
+      frames,
+      chat,
     }
+    setTimeout(() => {
+      saveRecording(db, record).catch((err) => console.error('recording', err))
+    }, 0)
     if (live.match.homeClubId && live.match.awayClubId) {
       await recordClubMatch(db, live.match.homeClubId, live.match.awayClubId, live.match.score)
     } else {
@@ -503,7 +530,7 @@ export function createHub(db) {
     for (const live of matches.values()) {
       driveBots(live.match)
       const events = step(live.match, TICK)
-      if (netTick % 9 === 0 && live.frames && live.frames.length < 4000) {
+      if (netTick % 6 === 0 && live.frames && live.frames.length < 4000) {
         const ball = live.match.ball
         live.frames.push({
           t: Math.round(live.match.elapsed * 10) / 10,
@@ -519,12 +546,53 @@ export function createHub(db) {
         if (extra) ws.send(extra)
         if (snap) ws.send(snap)
       }
+      if (live.watchers && live.watchers.size && netTick % 6 === 0) {
+        const spec = specPacket(live.match)
+        for (const watcher of live.watchers) {
+          if (watcher.readyState === 1) watcher.send(spec)
+        }
+      }
       if (live.match.over) await finish(live)
     }
   }
 
+  let replayAuth = () => false
+  function setReplayAuth(fn) { replayAuth = fn || (() => false) }
+  function listLive() {
+    const rows = []
+    for (const live of matches.values()) {
+      if (live.done || live.match.over) continue
+      rows.push({
+        id: live.id,
+        matchCode: live.match.matchCode || null,
+        mode: live.match.mode,
+        score: live.match.score,
+        usernames: live.match.players.filter((p) => !p.bot).map((p) => p.name).join(','),
+        live: true,
+      })
+    }
+    return rows
+  }
+
   async function onMessage(conn, msg) {
     if (!msg || typeof msg !== 'object') return
+    if (msg.t === 'watch') {
+      if (!replayAuth(msg.token)) return fail(conn, 'Enter the viewer code first.')
+      if (conn.matchId) return fail(conn, 'Leave your match before watching.')
+      const live = matches.get(String(msg.id || ''))
+      if (!live || live.done || live.match.over) return fail(conn, 'That match is not live.')
+      if (conn.watching) matches.get(conn.watching)?.watchers?.delete(conn.ws)
+      if (!live.watchers) live.watchers = new Set()
+      live.watchers.add(conn.ws)
+      conn.watching = live.id
+      if (conn.ws.readyState === 1) conn.ws.send(specPacket(live.match))
+      return
+    }
+    if (msg.t === 'unwatch') {
+      if (conn.watching) matches.get(conn.watching)?.watchers?.delete(conn.ws)
+      conn.watching = null
+      return
+    }
     if (msg.t === 'quick' || msg.t === 'queue') {
       if (msg.t === 'quick') {
         const mode = msg.mode
@@ -1323,6 +1391,7 @@ export function createHub(db) {
       } else if (conn.roomCode) {
         scheduleRoomDrop(user.id, conn.roomCode)
       }
+      if (conn.watching) matches.get(conn.watching)?.watchers?.delete(conn.ws)
       online.delete(Number(user.id))
     })
   }
@@ -1360,5 +1429,5 @@ export function createHub(db) {
     return room
   }
 
-  return { attach, tick, pushNote, deliver, online, rooms, openChallenge, refreshClub, presence }
+  return { attach, tick, pushNote, deliver, online, rooms, openChallenge, refreshClub, presence, setReplayAuth, listLive }
 }

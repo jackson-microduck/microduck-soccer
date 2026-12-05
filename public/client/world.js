@@ -524,9 +524,9 @@ function phoneScreen() {
   return matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth || 1200, window.innerHeight || 800) < 900
 }
 
-function pixelCap(low) {
+function pixelCap() {
   const dpr = window.devicePixelRatio || 1
-  return Math.min(dpr, low || phoneScreen() ? 1.5 : 2)
+  return Math.min(dpr, phoneScreen() ? 1.5 : 2)
 }
 
 function makeRenderer(canvas, low) {
@@ -730,6 +730,8 @@ export async function createWorld(canvas) {
   const sparkGeo = new THREE.SphereGeometry(0.03, 8, 8)
   let mode = 'demo'
   let replay = null
+  let watchSnap = null
+  let crowdFrame = 0
   let demoStamp = 0
   const fanDummy = new THREE.Object3D()
   let snap = null
@@ -817,7 +819,7 @@ export async function createWorld(canvas) {
 
   function ensureField(spec) {
     applySky(spec.mode)
-    const key = `${spec.length}:${spec.width}:${spec.goalW}:${spec.goalH}:${spec.mode || ''}:${spec.clubMatch ? 1 : 0}:${spec.homeLogo || ''}:${spec.awayLogo || ''}`
+    const key = `${spec.length}:${spec.width}:${spec.goalW}:${spec.goalH}:${spec.mode || ''}:${spec.clubMatch ? 1 : 0}:${(spec.homeName || '').slice(0, 24)}:${(spec.awayName || '').slice(0, 24)}`
     if (key === fieldKey) return
     if (field) scene.remove(field)
     field = buildField(spec.length, spec.width, spec.goalW, spec.goalH, simple)
@@ -890,6 +892,32 @@ export async function createWorld(canvas) {
     camera.lookAt(camera.position.x + fx, camera.position.y + fy, camera.position.z + fz)
   }
 
+  function drawWatch(dt) {
+    const snapNow = watchSnap
+    if (!snapNow) return
+    ensureField({
+      ...(snapNow.field || { length: 7, width: 4.2, goalW: GOAL_W, goalH: GOAL_H }),
+      mode: snapNow.mode,
+    })
+    const ids = new Set()
+    for (const p of snapNow.players || []) {
+      const id = String(p.id)
+      ids.add(id)
+      const duck = ensureDuck(p)
+      duck.root.position.set(p.x || 0, 0, p.z || 0)
+      duck.apply(p.anim || 'idle', demoT, p.yaw || 0)
+    }
+    for (const [id, duck] of ducks) {
+      if (id === 'demo' || ids.has(id)) continue
+      scene.remove(duck.root)
+      ducks.delete(id)
+    }
+    const ballPos = snapNow.ball || { x: 0, y: 0.078, z: 0 }
+    ball.position.set(ballPos.x || 0, Math.max(0.078, ballPos.y || 0.078), ballPos.z || 0)
+    ballShadow.position.set(ball.position.x, 0.01, ball.position.z)
+    if (fly.on) stepFly(dt)
+  }
+
   function drawReplay(dt) {
     const frames = replay.frames || []
     if (!frames.length) return
@@ -953,6 +981,8 @@ export async function createWorld(canvas) {
     demoT += dt
     if (mode === 'replay' && replay) {
       drawReplay(dt)
+    } else if (mode === 'watch' && watchSnap) {
+      drawWatch(dt)
     } else if (mode === 'demo') {
       const box = canvas.getBoundingClientRect()
       if (document.hidden || box.width < 40 || box.height < 40 || now - demoStamp < 50) {
@@ -1151,7 +1181,9 @@ export async function createWorld(canvas) {
     }
     ballRing.position.set(ball.position.x, 0.03, ball.position.z)
     ballPip.position.set(ball.position.x, ball.position.y + 0.28, ball.position.z)
-    animateCrowd((snap && snap.phase === 'celebrate') || (replay && replay.cheer > demoT))
+    if ((crowdFrame = (crowdFrame + 1) % 2) === 0) {
+      animateCrowd((snap && snap.phase === 'celebrate') || (replay && replay.cheer > demoT) || (watchSnap && watchSnap.phase === 'celebrate'))
+    }
     renderer.render(scene, camera)
     requestAnimationFrame(frame)
   }
@@ -1178,6 +1210,8 @@ export async function createWorld(canvas) {
     setDemo() {
       mode = 'demo'
       replay = null
+      watchSnap = null
+      fly.on = false
       renderer.setPixelRatio(1)
       renderer.shadowMap.enabled = false
       snap = null
@@ -1298,6 +1332,17 @@ export async function createWorld(canvas) {
       fly.pitch = Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, dir.y)))))
     },
     disableFly() { fly.on = false },
+    showWatch(next) {
+      mode = 'watch'
+      replay = null
+      watchSnap = next
+      if (!fly.on) {
+        fly.on = true
+        fly.yaw = 0.4
+        fly.pitch = -0.35
+        camera.position.set(0, 3.2, -4.5)
+      }
+    },
     nudgeFly(dx, dy) {
       fly.yaw -= dx
       fly.pitch = Math.max(-1.2, Math.min(1.2, fly.pitch - dy))

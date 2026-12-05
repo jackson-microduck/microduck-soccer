@@ -27,14 +27,22 @@ function output() {
   return master
 }
 
+let noiseBuf
+function noiseBuffer() {
+  if (!ctx) return null
+  if (noiseBuf && noiseBuf.sampleRate === ctx.sampleRate) return noiseBuf
+  const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.7), ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+  noiseBuf = buffer
+  return buffer
+}
+
 function crowdBurst(seconds, freq, gainValue) {
   if (!ctx || master?.gain.value <= 0) return
   const ac = ctx
-  const buffer = ac.createBuffer(1, Math.floor(ac.sampleRate * seconds), ac.sampleRate)
-  const data = buffer.getChannelData(0)
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
   const src = ac.createBufferSource()
-  src.buffer = buffer
+  src.buffer = noiseBuffer()
   const filter = ac.createBiquadFilter()
   filter.type = 'bandpass'
   filter.frequency.value = freq
@@ -77,7 +85,6 @@ export function stopAudio() {
     try { node.stop() } catch { /* already stopped */ }
   }
   live.length = 0
-  if (ctx && ctx.state === 'running') ctx.suspend()
 }
 
 function tone(freq, dur, type, gain, slide) {
@@ -102,7 +109,10 @@ function tone(freq, dur, type, gain, slide) {
 }
 
 export function unlockAudio() {
-  try { context() } catch { /* autoplay can wait for a tap */ }
+  try {
+    const ac = context()
+    if (ac.state !== 'running') ac.resume()
+  } catch { /* autoplay can wait for a tap */ }
 }
 
 export function playKick() {
@@ -132,6 +142,7 @@ export function playTap() {
 
 export function startCrowd() {
   const ac = context()
+  if (ac.state === 'suspended') ac.resume()
   if (crowd) return
   const seconds = 2
   const buffer = ac.createBuffer(1, ac.sampleRate * seconds, ac.sampleRate)
@@ -150,7 +161,7 @@ export function startCrowd() {
   filter.frequency.value = 480
   filter.Q.value = 0.55
   const gain = ac.createGain()
-  gain.gain.value = 0.035
+  gain.gain.value = 0.09
   src.connect(filter)
   filter.connect(gain)
   gain.connect(output())
@@ -160,11 +171,12 @@ export function startCrowd() {
 
 export function cheerCrowd() {
   if (!crowd || !ctx || master?.gain.value <= 0) return
+  if (ctx.state === 'suspended') ctx.resume()
   const now = ctx.currentTime
   const gain = crowd.gain.gain
   gain.cancelScheduledValues(now)
   gain.setValueAtTime(Math.max(0.035, gain.value), now)
-  gain.linearRampToValueAtTime(0.16, now + 0.08)
+  gain.linearRampToValueAtTime(0.28, now + 0.08)
   gain.linearRampToValueAtTime(0.035, now + 2.8)
   const freq = crowd.filter.frequency
   freq.cancelScheduledValues(now)
@@ -173,9 +185,9 @@ export function cheerCrowd() {
   freq.linearRampToValueAtTime(480, now + 2.8)
   crowdBurst(0.45, 700, 0.22)
   crowdBurst(0.7, 420, 0.16)
-  whoop(280, 640, 0.35, 0.05)
-  whoop(420, 880, 0.45, 0.04)
-  setTimeout(() => whoop(360, 720, 0.3, 0.035), 180)
+  whoop(280, 640, 0.35, 0.09)
+  whoop(420, 880, 0.45, 0.07)
+  setTimeout(() => whoop(360, 720, 0.3, 0.06), 180)
 }
 
 let oohAt = 0
@@ -184,14 +196,101 @@ export function oohCrowd() {
   const nowMs = performance.now()
   if (nowMs - oohAt < 800) return
   oohAt = nowMs
-  whoop(340, 210, 0.28, 0.04)
-  crowdBurst(0.22, 360, 0.08)
+  whoop(340, 210, 0.28, 0.08)
+  crowdBurst(0.22, 360, 0.12)
   const gain = crowd.gain.gain
   const now = ctx.currentTime
   gain.cancelScheduledValues(now)
   gain.setValueAtTime(Math.max(0.035, gain.value), now)
   gain.linearRampToValueAtTime(0.07, now + 0.05)
   gain.linearRampToValueAtTime(0.035, now + 0.45)
+}
+
+let menuTimer
+let menuGain
+let menuOn = false
+const PIANO = [261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25]
+
+export function musicEnabled() {
+  try { return localStorage.getItem('md-music') !== '0' && localStorage.getItem('md-mute') !== '1' } catch { return true }
+}
+
+export function setMusicEnabled(on) {
+  try { localStorage.setItem('md-music', on ? '1' : '0') } catch { /* ignore */ }
+  if (on) startMenu()
+  else stopMenu()
+}
+
+function menuBus() {
+  const ac = context()
+  if (!menuGain) {
+    menuGain = ac.createGain()
+    menuGain.gain.value = 0.85
+    const delay = ac.createDelay()
+    delay.delayTime.value = 0.24
+    const feedback = ac.createGain()
+    feedback.gain.value = 0.2
+    const wet = ac.createGain()
+    wet.gain.value = 0.3
+    menuGain.connect(output())
+    menuGain.connect(delay)
+    delay.connect(feedback)
+    feedback.connect(delay)
+    delay.connect(wet)
+    wet.connect(output())
+  }
+  return menuGain
+}
+
+function piano(freq) {
+  if (!menuOn || !ctx || master?.gain.value <= 0) return
+  const ac = ctx
+  const t = ac.currentTime
+  const bus = menuBus()
+  const level = master.gain.value
+  for (const [type, mul, peak] of [['triangle', 1, 0.06], ['sine', 2, 0.018]]) {
+    const osc = ac.createOscillator()
+    const amp = ac.createGain()
+    osc.type = type
+    osc.frequency.setValueAtTime(freq * mul, t)
+    amp.gain.setValueAtTime(0.0001, t)
+    amp.gain.exponentialRampToValueAtTime(peak * level, t + 0.03)
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + 1.5)
+    osc.connect(amp)
+    amp.connect(bus)
+    osc.start(t)
+    osc.stop(t + 1.6)
+  }
+}
+
+function nextNote() {
+  if (!menuOn) return
+  piano(PIANO[Math.floor(Math.random() * PIANO.length)])
+  if (Math.random() < 0.3) piano(PIANO[Math.floor(Math.random() * 5)])
+  menuTimer = setTimeout(nextNote, 1500 + Math.random() * 1700)
+}
+
+export function startMenu() {
+  if (!musicEnabled() || menuOn) return
+  try { context(); if (ctx.state === 'suspended') ctx.resume() } catch { return }
+  menuOn = true
+  if (menuGain && ctx) {
+    const t = ctx.currentTime
+    menuGain.gain.cancelScheduledValues(t)
+    menuGain.gain.linearRampToValueAtTime(0.85, t + 0.6)
+  }
+  nextNote()
+}
+
+export function stopMenu() {
+  menuOn = false
+  clearTimeout(menuTimer)
+  if (menuGain && ctx) {
+    const t = ctx.currentTime
+    menuGain.gain.cancelScheduledValues(t)
+    menuGain.gain.setValueAtTime(Math.max(0.0001, menuGain.gain.value), t)
+    menuGain.gain.linearRampToValueAtTime(0.0001, t + 0.45)
+  }
 }
 
 export function stopCrowd() {

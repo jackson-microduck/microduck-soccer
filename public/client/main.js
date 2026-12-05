@@ -1,6 +1,6 @@
 import { createWorld, graphicsIsLow } from './world.js'
 import { badgeDataUrl, mountLogoStudio, safeLogo } from './logo.js'
-import { cheerCrowd, oohCrowd, playGoal, playKick, playQuack, playWhistle, startCrowd, stopAudio, unlockAudio } from './audio.js'
+import { cheerCrowd, musicEnabled, oohCrowd, playGoal, playKick, playQuack, playWhistle, setMusicEnabled, startCrowd, startMenu, stopAudio, stopMenu, unlockAudio } from './audio.js'
 import { GOAL_H, GOAL_W, MODES, cameraMove, rankFor } from '/shared/game.js'
 import { thumbVector } from './thumb.js'
 
@@ -85,6 +85,28 @@ async function api(url, body, method) {
     throw new Error(message)
   }
   return data
+}
+
+let replayToken = null
+async function replayApi(url, body) {
+  const headers = {}
+  if (body) headers['Content-Type'] = 'application/json'
+  if (replayToken) headers['x-replay-token'] = replayToken
+  const res = await fetch(url, {
+    method: body ? 'POST' : 'GET',
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Something went wrong.')
+  return data
+}
+
+function forgetReplay() {
+  const token = replayToken
+  replayToken = null
+  if (!token) return
+  fetch('/api/replay/lock', { method: 'POST', headers: { 'x-replay-token': token } }).catch(() => {})
 }
 
 function toast(text) {
@@ -286,6 +308,15 @@ function onNet(msg) {
       else if (event.type === 'dodge') toast(`${event.carrier} spun past the tackle`)
       else if (event.type === 'whiff' && event.by === state.me.username) toast('Slide missed — stunned')
     }
+    return
+  }
+  if (msg.t === 'spec') {
+    world?.showWatch?.(msg)
+    state.viewerOpen = true
+    return
+  }
+  if (msg.t === 'spec-end') {
+    toast('That live match ended')
     return
   }
   if (msg.t === 'end') {
@@ -1108,6 +1139,12 @@ function settingsCard() {
       next.value = ''
       toast('Password saved')
     } catch (err) { toast(err.message) }
+  }))
+  box.append(button(musicEnabled() ? 'Music on' : 'Music off', 'ghost', () => {
+    const nextOn = !musicEnabled()
+    setMusicEnabled(nextOn)
+    toast(nextOn ? 'Music on' : 'Music off')
+    render()
   }))
   return box
 }
@@ -2176,6 +2213,7 @@ function hideMatch() {
   document.body.classList.remove('playing')
   screen.orientation?.unlock?.()
   stopAudio()
+  if (musicEnabled()) startMenu()
   world?.setDemo()
   banner.classList.add('hidden')
 }
@@ -2617,6 +2655,7 @@ function enterMatch(msg) {
   world.pushSnap(msg.snap, currentStick())
   updateHud(msg.snap)
   playWhistle()
+  stopMenu()
   startCrowd()
 }
 
@@ -2911,7 +2950,10 @@ function setupInput() {
     flushInput()
   }, 50)
   window.addEventListener('resize', syncTouch)
-  window.addEventListener('pointerdown', () => unlockAudio(), { once: true })
+  window.addEventListener('pointerdown', () => {
+    unlockAudio()
+    if (state.screen !== 'match') startMenu()
+  })
 }
 
 async function logout() {
@@ -2983,23 +3025,23 @@ if (!globalThis.__mdFly) {
 }
 
 function openReplayViewer(preset) {
+  forgetReplay()
+  const code = prompt('Viewer code')
+  if (!code) return
+  replayApi('/api/replay/unlock', { code }).then((data) => {
+    replayToken = data.token || null
+    if (!replayToken) throw new Error('Enter the viewer code first.')
+    showReplayPanel(preset)
+  }).catch((err) => toast(err.message))
+}
+
+function showReplayPanel(preset) {
   let panel = document.getElementById('replay-viewer')
   if (!panel) {
     panel = document.createElement('div')
     panel.id = 'replay-viewer'
     panel.className = 'replay-viewer'
     document.body.append(panel)
-  }
-  const ask = async () => {
-    const code = prompt('Viewer code')
-    if (!code) return false
-    try {
-      await api('/api/replay/unlock', { code })
-      return true
-    } catch (err) {
-      toast(err.message)
-      return false
-    }
   }
   const search = document.createElement('input')
   search.placeholder = 'Match code or username'
@@ -3019,25 +3061,31 @@ function openReplayViewer(preset) {
     list.replaceChildren()
     stage.replaceChildren()
     try {
-      const data = await api(`/api/replay/recordings?q=${encodeURIComponent(search.value.trim())}`)
+      const data = await replayApi(`/api/replay/recordings?q=${encodeURIComponent(search.value.trim())}`)
+      const live = await replayApi('/api/replay/live')
+      for (const row of live.live || []) {
+        const tag = document.createElement('b')
+        tag.className = 'live-tag'
+        tag.textContent = 'LIVE'
+        const line = document.createElement('div')
+        line.className = 'member'
+        line.append(tag, button(`${row.matchCode || row.id} · ${row.usernames || 'bots'} · ${row.score?.A ?? 0}-${row.score?.B ?? 0} · ${row.mode}`, 'ghost', () => watchLive(row.id)))
+        list.append(line)
+      }
       const rows = data.recordings || []
-      if (!rows.length) list.append(p('No recordings.', 'muted'))
+      if (!rows.length && !(live.live || []).length) list.append(p('No recordings.', 'muted'))
       for (const row of rows) {
         const when = row.playedAt ? new Date(row.playedAt).toLocaleString() : ''
         list.append(button(`${row.matchCode || 'no code'} · ${row.usernames} · ${row.score?.[0]}-${row.score?.[1]} · ${row.mode} · ${when}`, 'ghost', () => openOne(row.id)))
       }
     } catch (err) {
-      if (String(err.message || '').includes('viewer code')) {
-        if (await ask()) return loadList()
-        return
-      }
       toast(err.message)
     }
   }
   async function openOne(id) {
     if (openOne.timer) clearInterval(openOne.timer)
     stage.replaceChildren()
-    const data = await api(`/api/replay/recordings/${id}`)
+    const data = await replayApi(`/api/replay/recordings/${id}`)
     const view = document.getElementById('view')
     const screen = document.createElement('div')
     screen.className = 'replay-stage'
@@ -3094,14 +3142,22 @@ function openReplayViewer(preset) {
       play.textContent = now.playing ? 'Pause' : 'Play'
     }, 200)
   }
+  function watchLive(id) {
+    send({ t: 'unwatch' })
+    send({ t: 'watch', token: replayToken, id })
+    state.viewerOpen = true
+    stage.replaceChildren(p('Connecting to the live match…', 'muted'))
+  }
   const close = () => {
     state.viewerOpen = false
+    send({ t: 'unwatch' })
     flyKeys.f = flyKeys.s = flyKeys.u = 0
     world?.disableFly?.()
     const view = document.getElementById('view')
     const home = document.getElementById('stage')
     if (view && home && view.parentElement !== home) home.appendChild(view)
     world?.setDemo()
+    forgetReplay()
     panel.remove()
   }
   panel.replaceChildren(

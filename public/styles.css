@@ -209,6 +209,7 @@ input[type="text"], input[type="password"], input[type="search"], input:not([typ
 }
 .home-viewer { display: flex; justify-content: center; padding: 8px 0 4px; }
 .home-viewer button { min-height: 36px; font-size: 0.92rem; }
+.live-tag { color: #fff; background: #d21f3c; border-radius: 999px; padding: 2px 8px; font-size: 12px; margin-right: 8px; }
 .footer {
   margin-top: 22px;
   color: var(--muted);

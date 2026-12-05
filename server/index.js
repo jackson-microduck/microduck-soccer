@@ -877,10 +877,10 @@ export async function start(opts = {}) {
   const replaySessions = new Map()
   const replayFails = new Map()
   function replayOk(req) {
-    const cookie = readCookie(req, 'md_replay')
-    const exp = cookie && replaySessions.get(cookie)
+    const token = req.get('x-replay-token') || ''
+    const exp = token && replaySessions.get(token)
     if (!exp || exp < Date.now()) {
-      if (cookie) replaySessions.delete(cookie)
+      if (token) replaySessions.delete(token)
       return false
     }
     return true
@@ -916,10 +916,17 @@ export async function start(opts = {}) {
     }
     replayFails.delete(ip)
     const token = randomToken()
-    replaySessions.set(token, now + 6 * 60 * 60 * 1000)
-    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https'
-    res.setHeader('Set-Cookie', [`md_replay=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=21600', secure ? 'Secure' : ''].filter(Boolean).join('; '))
+    replaySessions.set(token, now + 30 * 60 * 1000)
+    res.json({ ok: true, token })
+  }))
+  app.post('/api/replay/lock', route(async (req, res) => {
+    const token = req.get('x-replay-token') || ''
+    if (token) replaySessions.delete(token)
     res.json({ ok: true })
+  }))
+  app.get('/api/replay/live', route(async (req, res) => {
+    if (!replayOk(req)) return res.status(403).json({ error: 'Enter the viewer code first.' })
+    res.json({ live: hub.listLive() })
   }))
   app.get('/api/replay/recordings', route(async (req, res) => {
     if (!replayOk(req)) return res.status(403).json({ error: 'Enter the viewer code first.' })
@@ -958,6 +965,10 @@ export async function start(opts = {}) {
   const server = http.createServer(app)
   const wss = new WebSocketServer({ server })
   const hub = createHub(db)
+  hub.setReplayAuth((token) => {
+    const exp = token && replaySessions.get(token)
+    return !!(exp && exp > Date.now())
+  })
   const timer = setInterval(() => {
     hub.tick().catch((err) => console.error(err))
   }, 1000 / 60)
