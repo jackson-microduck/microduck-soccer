@@ -1188,6 +1188,7 @@ export function snapshot(match, lite = false) {
     awayLogo: match.awayLogo,
     clubName: match.clubName,
     clubMatch: !!(match.homeClubId && match.awayClubId),
+    matchCode: match.matchCode || null,
     difficulty: match.difficulty || null,
     goalies: false,
     field,

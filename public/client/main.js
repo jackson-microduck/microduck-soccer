@@ -1,6 +1,6 @@
 import { createWorld, graphicsIsLow } from './world.js'
 import { badgeDataUrl, mountLogoStudio, safeLogo } from './logo.js'
-import { cheerCrowd, playGoal, playKick, playQuack, playWhistle, startCrowd, stopAudio, unlockAudio } from './audio.js'
+import { cheerCrowd, oohCrowd, playGoal, playKick, playQuack, playWhistle, startCrowd, stopAudio, unlockAudio } from './audio.js'
 import { GOAL_H, GOAL_W, MODES, cameraMove, rankFor } from '/shared/game.js'
 import { thumbVector } from './thumb.js'
 
@@ -260,7 +260,14 @@ function onNet(msg) {
     if (base && msg.lite) msg = mergeSnap(base, msg)
     if (state.pendingStart) state.pendingStart.snap = msg
     state.snap = msg
+    if (msg.matchCode) state.matchCode = msg.matchCode
     if (state.screen === 'match') {
+      const ball = msg.ball
+      const field = msg.field
+      if (msg.phase === 'play' && ball && field && !ball.owner) {
+        const mouth = (field.goalW || 0.71) * 0.65
+        if (Math.abs(Math.abs(ball.z) - field.length / 2) < 0.4 && Math.abs(ball.x) < mouth) oohCrowd()
+      }
       world.pushSnap(msg, currentStick())
       updateHud(msg)
       const me = msg.players.find((p) => p.id === String(state.me.id))
@@ -282,6 +289,7 @@ function onNet(msg) {
     return
   }
   if (msg.t === 'end') {
+    if (msg.matchCode) state.matchCode = msg.matchCode
     state.result = msg
     state.matchId = null
     state.screen = 'results'
@@ -623,12 +631,16 @@ function homeCard() {
   note.placeholder = 'Map bugs or anything else'
   feedback.append(note, button('Send feedback', 'primary', async () => {
     try {
-      await api('/api/feedback', { text: note.value })
+      await api('/api/feedback', { text: note.value, matchCode: state.matchCode || '' })
       note.value = ''
       toast('Feedback sent')
     } catch (err) { toast(err.message) }
   }))
   wrap.append(hero, season, club, notes, feedback)
+  const viewer = document.createElement('div')
+  viewer.className = 'home-viewer'
+  viewer.append(button('Match Viewer', 'ghost', () => openReplayViewer()))
+  wrap.append(viewer)
   return wrap
 }
 
@@ -1756,14 +1768,14 @@ function reportCard() {
   mapNote.placeholder = 'Map idea or problem'
   box.append(h('h3', 'Player'), pick, reason, note, button('Report player', 'primary', async () => {
     try {
-      await api('/api/reports', { kind: 'player', targetName: pick.value, reason: reason.value, body: note.value })
+      await api('/api/reports', { kind: 'player', targetName: pick.value, reason: reason.value, body: note.value, matchCode: state.matchCode || '' })
       note.value = ''
       toast('Report sent')
     } catch (err) { toast(err.message) }
   }))
   box.append(h('h3', 'Map'), mapNote, button('Report map', 'ghost', async () => {
     try {
-      await api('/api/reports', { kind: 'map', body: mapNote.value })
+      await api('/api/reports', { kind: 'map', body: mapNote.value, matchCode: state.matchCode || '' })
       mapNote.value = ''
       toast('Map note sent')
     } catch (err) { toast(err.message) }
@@ -2133,6 +2145,7 @@ function resultsCard() {
     row.append(info)
     list.append(row)
   }
+  if (result.matchCode) box.append(p(`Match code ${result.matchCode}`))
   box.append(list, button('Play a Match', 'primary big', () => {
     startBots({ difficulty: 'easy' })
   }), button('Back home', 'ghost', () => { state.screen = 'home'; render() }))
@@ -2938,6 +2951,171 @@ function suggestFriends(input) {
   input.addEventListener('input', paint)
 }
 
+const flyKeys = { f: 0, s: 0, u: 0, fast: false }
+function syncFly() {
+  world?.setFlyMove?.(flyKeys)
+}
+if (!globalThis.__mdFly) {
+  globalThis.__mdFly = true
+  window.addEventListener('keydown', (e) => {
+    if (!state.viewerOpen) return
+    const tag = e.target?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    if (e.code === 'KeyW') flyKeys.f = 1
+    if (e.code === 'KeyS') flyKeys.f = -1
+    if (e.code === 'KeyD') flyKeys.s = 1
+    if (e.code === 'KeyA') flyKeys.s = -1
+    if (e.code === 'KeyE') flyKeys.u = 1
+    if (e.code === 'KeyQ') flyKeys.u = -1
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') flyKeys.fast = true
+    syncFly()
+  })
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyW' && flyKeys.f > 0) flyKeys.f = 0
+    if (e.code === 'KeyS' && flyKeys.f < 0) flyKeys.f = 0
+    if (e.code === 'KeyD' && flyKeys.s > 0) flyKeys.s = 0
+    if (e.code === 'KeyA' && flyKeys.s < 0) flyKeys.s = 0
+    if (e.code === 'KeyE' && flyKeys.u > 0) flyKeys.u = 0
+    if (e.code === 'KeyQ' && flyKeys.u < 0) flyKeys.u = 0
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') flyKeys.fast = false
+    syncFly()
+  })
+}
+
+function openReplayViewer(preset) {
+  let panel = document.getElementById('replay-viewer')
+  if (!panel) {
+    panel = document.createElement('div')
+    panel.id = 'replay-viewer'
+    panel.className = 'replay-viewer'
+    document.body.append(panel)
+  }
+  const ask = async () => {
+    const code = prompt('Viewer code')
+    if (!code) return false
+    try {
+      await api('/api/replay/unlock', { code })
+      return true
+    } catch (err) {
+      toast(err.message)
+      return false
+    }
+  }
+  const search = document.createElement('input')
+  search.placeholder = 'Match code or username'
+  search.value = preset || ''
+  const list = document.createElement('div')
+  list.className = 'list'
+  const stage = document.createElement('div')
+  const phone = state.scheme === 'phone' || matchMedia('(pointer: coarse)').matches
+  const up = button('Up', 'ghost', () => { flyKeys.u = 1; syncFly() })
+  const down = button('Down', 'ghost', () => { flyKeys.u = -1; syncFly() })
+  const stopUp = () => { flyKeys.u = 0; syncFly() }
+  up.addEventListener('pointerup', stopUp)
+  up.addEventListener('pointerleave', stopUp)
+  down.addEventListener('pointerup', stopUp)
+  down.addEventListener('pointerleave', stopUp)
+  async function loadList() {
+    list.replaceChildren()
+    stage.replaceChildren()
+    try {
+      const data = await api(`/api/replay/recordings?q=${encodeURIComponent(search.value.trim())}`)
+      const rows = data.recordings || []
+      if (!rows.length) list.append(p('No recordings.', 'muted'))
+      for (const row of rows) {
+        const when = row.playedAt ? new Date(row.playedAt).toLocaleString() : ''
+        list.append(button(`${row.matchCode || 'no code'} · ${row.usernames} · ${row.score?.[0]}-${row.score?.[1]} · ${row.mode} · ${when}`, 'ghost', () => openOne(row.id)))
+      }
+    } catch (err) {
+      if (String(err.message || '').includes('viewer code')) {
+        if (await ask()) return loadList()
+        return
+      }
+      toast(err.message)
+    }
+  }
+  async function openOne(id) {
+    if (openOne.timer) clearInterval(openOne.timer)
+    stage.replaceChildren()
+    const data = await api(`/api/replay/recordings/${id}`)
+    const view = document.getElementById('view')
+    const screen = document.createElement('div')
+    screen.className = 'replay-stage'
+    if (view) screen.appendChild(view)
+    const spec = MODES[data.mode] || { length: 7, width: 4.2 }
+    world?.loadReplay(data.frames || [], { length: spec.length, width: spec.width, goalW: GOAL_W, goalH: GOAL_H, mode: data.mode })
+    world?.enableFly?.()
+    state.viewerOpen = true
+    const play = document.createElement('button')
+    play.type = 'button'
+    play.textContent = 'Pause'
+    const range = document.createElement('input')
+    range.type = 'range'
+    range.min = '0'
+    range.step = '0.1'
+    const clock = world?.replayClock() || { end: 0.1 }
+    range.max = String(Math.max(0.1, clock.end))
+    range.value = '0'
+    play.addEventListener('click', () => {
+      const on = world?.replayPlaying()
+      world?.replayPlaying(!on)
+      play.textContent = on ? 'Play' : 'Pause'
+    })
+    range.addEventListener('input', () => world?.seekReplay(Number(range.value)))
+    const controls = document.createElement('div')
+    controls.className = 'replay-controls'
+    controls.append(play, range)
+    if (phone) controls.append(up, down)
+    screen.addEventListener('pointerdown', (e) => {
+      if (e.target !== screen && e.target?.id !== 'view') return
+      screen.dataset.drag = '1'
+      screen.dataset.x = String(e.clientX)
+      screen.dataset.y = String(e.clientY)
+    })
+    screen.addEventListener('pointermove', (e) => {
+      if (screen.dataset.drag !== '1') return
+      const x = Number(screen.dataset.x || e.clientX)
+      const y = Number(screen.dataset.y || e.clientY)
+      world?.nudgeFly?.((e.clientX - x) * 0.005, (e.clientY - y) * 0.004)
+      screen.dataset.x = String(e.clientX)
+      screen.dataset.y = String(e.clientY)
+    })
+    const endDrag = () => { screen.dataset.drag = '0' }
+    screen.addEventListener('pointerup', endDrag)
+    screen.addEventListener('pointercancel', endDrag)
+    stage.append(screen, controls, p('Drag to look. WASD flies, E up, Q down, Shift faster.', 'muted'))
+    requestAnimationFrame(() => world?.resize())
+    openOne.timer = setInterval(() => {
+      if (!document.body.contains(screen)) return clearInterval(openOne.timer)
+      const now = world?.replayClock()
+      if (!now || document.activeElement === range) return
+      range.max = String(Math.max(0.1, now.end))
+      range.value = String(now.time)
+      play.textContent = now.playing ? 'Pause' : 'Play'
+    }, 200)
+  }
+  const close = () => {
+    state.viewerOpen = false
+    flyKeys.f = flyKeys.s = flyKeys.u = 0
+    world?.disableFly?.()
+    const view = document.getElementById('view')
+    const home = document.getElementById('stage')
+    if (view && home && view.parentElement !== home) home.appendChild(view)
+    world?.setDemo()
+    panel.remove()
+  }
+  panel.replaceChildren(
+    h('h3', 'Match Viewer'),
+    search,
+    button('Search', 'primary', loadList),
+    button('Close', 'ghost', close),
+    list,
+    stage,
+  )
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadList() })
+  loadList()
+}
+
 function showAdmin() {
   let panel = document.getElementById('admin-panel')
   if (!panel) {
@@ -3037,6 +3215,29 @@ function showAdmin() {
       play.textContent = now.playing ? 'Pause' : 'Play'
     }, 200)
   }
+  async function loadNotes() {
+    list.replaceChildren()
+    stage.replaceChildren()
+    try {
+      const reports = await api('/api/admin/reports')
+      const notes = await api('/api/admin/feedback')
+      for (const row of reports.reports || []) {
+        const line = document.createElement('div')
+        line.className = 'member'
+        line.append(p(`${row.reporter}: ${row.body}`, 'muted'))
+        if (row.matchCode) line.append(button(row.matchCode, 'ghost', () => openReplayViewer(row.matchCode)))
+        list.append(line)
+      }
+      for (const row of notes.feedback || []) {
+        const line = document.createElement('div')
+        line.className = 'member'
+        line.append(p(`${row.username}: ${row.text}`, 'muted'))
+        if (row.matchCode) line.append(button(row.matchCode, 'ghost', () => openReplayViewer(row.matchCode)))
+        list.append(line)
+      }
+      if (!list.childNodes.length) list.append(p('No notes.', 'muted'))
+    } catch (err) { toast(err.message) }
+  }
   async function loadFiles() {
     list.replaceChildren()
     stage.replaceChildren()
@@ -3053,6 +3254,7 @@ function showAdmin() {
     hints,
     button('Recordings', 'primary', loadRecs),
     button('Files', 'ghost', loadFiles),
+    button('Notes', 'ghost', loadNotes),
     button('Close', 'ghost', () => panel.remove()),
     list,
     stage,

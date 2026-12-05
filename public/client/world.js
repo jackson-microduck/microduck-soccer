@@ -875,6 +875,21 @@ export async function createWorld(canvas) {
     crowd.head.instanceMatrix.needsUpdate = true
   }
 
+  const fly = { on: false, yaw: 0, pitch: -0.25, f: 0, s: 0, u: 0, fast: false }
+  function stepFly(dt) {
+    const speed = (fly.fast ? 6.5 : 2.6) * dt
+    const cp = Math.cos(fly.pitch)
+    const fx = Math.sin(fly.yaw) * cp
+    const fy = Math.sin(fly.pitch)
+    const fz = Math.cos(fly.yaw) * cp
+    const rx = Math.cos(fly.yaw)
+    const rz = -Math.sin(fly.yaw)
+    camera.position.x += (fx * fly.f + rx * fly.s) * speed
+    camera.position.y += (fy * fly.f + fly.u) * speed
+    camera.position.z += (fz * fly.f + rz * fly.s) * speed
+    camera.lookAt(camera.position.x + fx, camera.position.y + fy, camera.position.z + fz)
+  }
+
   function drawReplay(dt) {
     const frames = replay.frames || []
     if (!frames.length) return
@@ -924,8 +939,10 @@ export async function createWorld(canvas) {
     const by = ba.length > 2 ? mix(ba, bb, 2) : 0.078
     ball.position.set(bx, Math.max(0.078, by), bz)
     ballShadow.position.set(bx, 0.01, bz)
-    camera.position.set(bx * 0.2, 2.4, bz - 3.6)
-    camera.lookAt(bx, 0.12, bz)
+    if (!fly.on) {
+      camera.position.set(bx * 0.2, 2.4, bz - 3.6)
+      camera.lookAt(bx, 0.12, bz)
+    } else stepFly(dt)
     if (a.s && b.s && (a.s[0] !== b.s[0] || a.s[1] !== b.s[1])) replay.cheer = demoT + 1.6
   }
 
@@ -1266,11 +1283,30 @@ export async function createWorld(canvas) {
     setFirstPerson(on) { firstPerson = !!on },
     loadReplay(frames, field) {
       mode = 'replay'
+      fly.on = false
       replay = { frames: frames || [], field, time: 0, playing: true, cheer: 0 }
       snap = null
       renderer.setPixelRatio(1)
       renderer.shadowMap.enabled = false
       resize()
+    },
+    enableFly() {
+      fly.on = true
+      const dir = new THREE.Vector3()
+      camera.getWorldDirection(dir)
+      fly.yaw = Math.atan2(dir.x, dir.z)
+      fly.pitch = Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, dir.y)))))
+    },
+    disableFly() { fly.on = false },
+    nudgeFly(dx, dy) {
+      fly.yaw -= dx
+      fly.pitch = Math.max(-1.2, Math.min(1.2, fly.pitch - dy))
+    },
+    setFlyMove(next) {
+      fly.f = next.f || 0
+      fly.s = next.s || 0
+      fly.u = next.u || 0
+      fly.fast = !!next.fast
     },
     replayPlaying(on) {
       if (!replay) return false

@@ -23,6 +23,13 @@ function sameId(a, b) {
 
 const TICK = 1 / 60
 
+function freshMatchCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let code = 'MD-'
+  for (let i = 0; i < 4; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)]
+  return code
+}
+
 export function createHub(db) {
   const online = new Map()
   const roomGrace = new Map()
@@ -382,6 +389,7 @@ export function createHub(db) {
     })
     match.homeClubId = opts.homeClubId || null
     match.awayClubId = opts.awayClubId || null
+    match.matchCode = freshMatchCode()
     const sockets = new Set()
     const live = { id, match, sockets, done: false, frames: [], chat: [] }
     matches.set(id, live)
@@ -415,8 +423,8 @@ export function createHub(db) {
       const humans = settled.filter((p) => !p.bot)
       const packed = zlib.gzipSync(Buffer.from(JSON.stringify({ frames: live.frames || [], chat: live.chat || [] }))).toString('base64')
       await db.prepare(
-        `INSERT INTO match_recordings (match_key, mode, played_at, usernames, user_ids, score_home, score_away, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO match_recordings (match_key, mode, played_at, usernames, user_ids, score_home, score_away, data, match_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         live.id,
         live.match.mode,
@@ -426,6 +434,7 @@ export function createHub(db) {
         live.match.score.A | 0,
         live.match.score.B | 0,
         packed,
+        live.match.matchCode || null,
       )
     } catch (err) {
       console.error('recording', err)
@@ -443,6 +452,7 @@ export function createHub(db) {
       minutes: live.match.minutes,
       difficulty: live.match.difficulty,
       clubName: live.match.clubName,
+      matchCode: live.match.matchCode || null,
       players: settled.map((p) => ({
         id: p.id,
         name: p.name,

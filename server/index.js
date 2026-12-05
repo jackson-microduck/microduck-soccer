@@ -69,6 +69,11 @@ function readCookie(req, name) {
   return ''
 }
 
+function cleanMatchCode(value) {
+  const code = String(value || '').trim().toUpperCase()
+  return /^MD-[A-Z0-9]{4}$/.test(code) ? code : null
+}
+
 function writeCookie(res, req, token, clear = false) {
   const secure = req.secure || req.headers['x-forwarded-proto'] === 'https'
   const parts = [
@@ -92,6 +97,9 @@ export async function start(opts = {}) {
     await db.exec(SCHEMA)
     await db.exec('ALTER TABLE feedback ADD COLUMN IF NOT EXISTS user_id INTEGER')
     await db.exec('ALTER TABLE feedback_replies ADD COLUMN IF NOT EXISTS user_id INTEGER')
+    await db.exec('ALTER TABLE feedback ADD COLUMN IF NOT EXISTS match_code TEXT')
+    await db.exec('ALTER TABLE reports ADD COLUMN IF NOT EXISTS match_code TEXT')
+    await db.exec('ALTER TABLE match_recordings ADD COLUMN IF NOT EXISTS match_code TEXT')
   }
   const app = express()
   app.set('trust proxy', 1)
@@ -488,14 +496,15 @@ export async function start(opts = {}) {
     if (!user) return
     const text = String(req.body?.text || '').trim().slice(0, 500)
     if (!text) return res.status(400).json({ error: 'Write a short note first.' })
-    await db.prepare('INSERT INTO feedback (username, text, created_at, user_id) VALUES (?, ?, ?, ?)').run(user.username, text, new Date().toISOString(), user.id)
+    const matchCode = cleanMatchCode(req.body?.matchCode)
+    await db.prepare('INSERT INTO feedback (username, text, created_at, user_id, match_code) VALUES (?, ?, ?, ?, ?)').run(user.username, text, new Date().toISOString(), user.id, matchCode)
     res.json({ ok: true })
   }))
 
   app.get('/api/feedback', route(async (req, res) => {
     const token = process.env.FEEDBACK_TOKEN
     if (!token || req.query.token !== token) return res.status(403).json({ error: 'Forbidden.' })
-    const rows = await db.prepare('SELECT id, username, text, created_at FROM feedback ORDER BY id DESC LIMIT 100').all()
+    const rows = await db.prepare('SELECT id, username, text, created_at, match_code FROM feedback ORDER BY id DESC LIMIT 100').all()
     const replies = await db.prepare('SELECT id, feedback_id, username, kind, text, seen, created_at FROM feedback_replies ORDER BY id DESC LIMIT 400').all()
     res.json({ feedback: rows, replies })
   }))
@@ -782,6 +791,7 @@ export async function start(opts = {}) {
       targetName: targetName || '',
       reason: String(req.body?.reason || '').slice(0, 40),
       body,
+      matchCode: cleanMatchCode(req.body?.matchCode),
     })
     res.json({ ok: true })
   }))
@@ -862,6 +872,79 @@ export async function start(opts = {}) {
       ? await db.prepare(`SELECT id, channel, username, body, created_at FROM chat_messages WHERE user_id = ? OR username = ? ORDER BY id DESC LIMIT 80`).all(user.id, user.username)
       : await db.prepare('SELECT id, channel, username, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 40').all()
     res.json({ dms, chats })
+  }))
+
+  const replaySessions = new Map()
+  const replayFails = new Map()
+  function replayOk(req) {
+    const cookie = readCookie(req, 'md_replay')
+    const exp = cookie && replaySessions.get(cookie)
+    if (!exp || exp < Date.now()) {
+      if (cookie) replaySessions.delete(cookie)
+      return false
+    }
+    return true
+  }
+  function replayRow(row, packed) {
+    return {
+      id: row.id,
+      matchCode: row.match_code || null,
+      mode: row.mode,
+      playedAt: row.played_at,
+      usernames: row.usernames,
+      score: [row.score_home, row.score_away],
+      frames: packed ? packed.frames || [] : undefined,
+      chat: packed ? packed.chat || [] : undefined,
+    }
+  }
+  app.post('/api/replay/unlock', route(async (req, res) => {
+    const expected = process.env.REPLAY_CODE || ''
+    if (!expected) return res.status(403).json({ error: 'Match viewer is not configured.' })
+    const ip = req.ip || 'local'
+    const now = Date.now()
+    const fail = replayFails.get(ip) || { n: 0, at: now }
+    if (now - fail.at > 10 * 60 * 1000) {
+      fail.n = 0
+      fail.at = now
+    }
+    if (fail.n >= 6) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' })
+    if (String(req.body?.code || '') !== expected) {
+      fail.n += 1
+      fail.at = now
+      replayFails.set(ip, fail)
+      return res.status(403).json({ error: 'That code is not right.' })
+    }
+    replayFails.delete(ip)
+    const token = randomToken()
+    replaySessions.set(token, now + 6 * 60 * 60 * 1000)
+    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https'
+    res.setHeader('Set-Cookie', [`md_replay=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=21600', secure ? 'Secure' : ''].filter(Boolean).join('; '))
+    res.json({ ok: true })
+  }))
+  app.get('/api/replay/recordings', route(async (req, res) => {
+    if (!replayOk(req)) return res.status(403).json({ error: 'Enter the viewer code first.' })
+    const q = String(req.query.q || '').trim()
+    const rows = !q
+      ? await db.prepare('SELECT id, match_code, match_key, mode, played_at, usernames, score_home, score_away FROM match_recordings ORDER BY id DESC LIMIT 200').all()
+      : /^MD-/i.test(q)
+        ? await db.prepare('SELECT id, match_code, match_key, mode, played_at, usernames, score_home, score_away FROM match_recordings WHERE match_code = ? ORDER BY id DESC LIMIT 20').all(q.toUpperCase())
+        : await db.prepare('SELECT id, match_code, match_key, mode, played_at, usernames, score_home, score_away FROM match_recordings WHERE usernames LIKE ? ORDER BY id DESC LIMIT 200').all(`%${q.toLowerCase()}%`)
+    res.json({ recordings: rows.map((row) => replayRow(row)) })
+  }))
+  app.get('/api/replay/recordings/:id', route(async (req, res) => {
+    if (!replayOk(req)) return res.status(403).json({ error: 'Enter the viewer code first.' })
+    const row = await db.prepare('SELECT * FROM match_recordings WHERE id = ?').get(routeId(req.params.id))
+    if (!row) return res.status(404).json({ error: 'No recording.' })
+    let packed = { frames: [], chat: [] }
+    try {
+      packed = JSON.parse(zlib.gunzipSync(Buffer.from(row.data, 'base64')).toString())
+    } catch { packed = { frames: [], chat: [] } }
+    res.json(replayRow(row, packed))
+  }))
+  app.get('/api/admin/feedback', route(async (req, res) => {
+    if (!adminOk(req)) return res.status(403).json({ error: 'Admin only.' })
+    const rows = await db.prepare('SELECT id, username, text, created_at, match_code AS matchCode FROM feedback ORDER BY id DESC LIMIT 80').all()
+    res.json({ feedback: rows })
   }))
 
   app.use('/vendor/three', express.static(path.join(root, 'node_modules/three')))

@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS reports (
   reason TEXT,
   body TEXT NOT NULL,
   status TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  match_code TEXT
 );
 CREATE TABLE IF NOT EXISTS matches (
   id INTEGER PRIMARY KEY,
@@ -127,7 +128,8 @@ CREATE TABLE IF NOT EXISTS feedback (
   id INTEGER PRIMARY KEY,
   username TEXT NOT NULL,
   text TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  match_code TEXT
 );
 CREATE TABLE IF NOT EXISTS feedback_replies (
   id INTEGER PRIMARY KEY,
@@ -154,7 +156,8 @@ CREATE TABLE IF NOT EXISTS match_recordings (
   user_ids TEXT NOT NULL,
   score_home INTEGER NOT NULL DEFAULT 0,
   score_away INTEGER NOT NULL DEFAULT 0,
-  data TEXT NOT NULL
+  data TEXT NOT NULL,
+  match_code TEXT
 );
 `
 
@@ -193,6 +196,12 @@ function migrate(db) {
     db.exec('ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0')
   }
   if (version < 1) db.exec('PRAGMA user_version = 1')
+  for (const [table, col] of [['feedback', 'match_code'], ['reports', 'match_code'], ['match_recordings', 'match_code']]) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all()
+    if (info.length && !info.some((item) => item.name === col)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`)
+    }
+  }
   for (const table of ['feedback', 'feedback_replies']) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all()
     if (info.length && !info.some((col) => col.name === 'user_id')) {
@@ -597,16 +606,16 @@ export async function recentNames(db, userId) {
   `).all(userId)).map((row) => row.username)
 }
 
-export async function addReport(db, { reporterId, kind, targetName, reason, body }) {
+export async function addReport(db, { reporterId, kind, targetName, reason, body, matchCode }) {
   const now = new Date().toISOString()
   await db.prepare(
-    'INSERT INTO reports (reporter_id, kind, target_name, reason, body, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(reporterId, kind, targetName || '', reason || '', body, 'open', now)
+    'INSERT INTO reports (reporter_id, kind, target_name, reason, body, status, created_at, match_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(reporterId, kind, targetName || '', reason || '', body, 'open', now, matchCode || null)
 }
 
 export async function listReports(db) {
   return db.prepare(`
-    SELECT r.id, r.kind, r.target_name AS targetName, r.reason, r.body, r.status, r.created_at AS createdAt, u.username AS reporter
+    SELECT r.id, r.kind, r.target_name AS targetName, r.reason, r.body, r.status, r.created_at AS createdAt, r.match_code AS matchCode, u.username AS reporter
     FROM reports r JOIN users u ON u.id = r.reporter_id
     ORDER BY r.id DESC LIMIT 100
   `).all()
