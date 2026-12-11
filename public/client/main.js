@@ -1,6 +1,6 @@
 import { createWorld, graphicsIsLow } from './world.js'
 import { badgeDataUrl, mountLogoStudio, safeLogo } from './logo.js'
-import { cheerCrowd, musicEnabled, oohCrowd, playGoal, playKick, playQuack, playWhistle, setMusicEnabled, startCrowd, startMenu, stopAudio, stopMenu, unlockAudio } from './audio.js'
+import { cheerCrowd, musicEnabled, oohCrowd, playGoal, playKick, playQuack, playWhistle, setMusicEnabled, setMuted, setVolume, soundLevel, startCrowd, startMenu, stopAudio, stopMenu, unlockAudio } from './audio.js'
 import { GOAL_H, GOAL_W, MODES, cameraMove, rankFor } from '/shared/game.js'
 import { thumbVector } from './thumb.js'
 
@@ -1140,7 +1140,22 @@ function settingsCard() {
       toast('Password saved')
     } catch (err) { toast(err.message) }
   }))
-  box.append(button(musicEnabled() ? 'Music on' : 'Music off', 'ghost', () => {
+  const sound = document.createElement('label')
+  sound.textContent = localStorage.getItem('md-mute') === '1' ? 'Sound off' : `Volume ${Math.round(soundLevel() * 100)}%`
+  const vol = document.createElement('input')
+  vol.type = 'range'
+  vol.min = '0'
+  vol.max = '1'
+  vol.step = '0.05'
+  vol.value = String(soundLevel())
+  vol.addEventListener('input', () => {
+    setVolume(vol.value)
+    sound.textContent = `Volume ${Math.round(soundLevel() * 100)}%`
+  })
+  box.append(sound, vol, button(localStorage.getItem('md-mute') === '1' ? 'Sound off' : 'Sound on', 'ghost', () => {
+    setMuted(localStorage.getItem('md-mute') !== '1')
+    render()
+  }), button(musicEnabled() ? 'Music on' : 'Music off', 'ghost', () => {
     const nextOn = !musicEnabled()
     setMusicEnabled(nextOn)
     toast(nextOn ? 'Music on' : 'Music off')

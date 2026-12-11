@@ -9,22 +9,39 @@ function context() {
   return ctx
 }
 
+export function soundLevel() {
+  try {
+    if (localStorage.getItem('md-mute') === '1') return 0
+    const n = Number(localStorage.getItem('md-volume'))
+    if (Number.isFinite(n)) return Math.max(0, Math.min(1, n))
+  } catch { /* local storage can be blocked */ }
+  return 1
+}
+
 function output() {
   const ac = context()
   if (!master) {
     master = ac.createGain()
-    let level = 1
-    try {
-      if (localStorage.getItem('md-mute') === '1') level = 0
-      else {
-        const n = Number(localStorage.getItem('md-volume'))
-        if (Number.isFinite(n)) level = Math.max(0, Math.min(1, n))
-      }
-    } catch { /* local storage can be blocked */ }
-    master.gain.value = level
     master.connect(ac.destination)
   }
+  master.gain.value = soundLevel()
   return master
+}
+
+export function setMuted(on) {
+  try { localStorage.setItem('md-mute', on ? '1' : '0') } catch { /* ignore */ }
+  if (master) master.gain.value = soundLevel()
+  if (on) stopMenu()
+  else if (musicEnabled()) startMenu()
+}
+
+export function setVolume(level) {
+  const n = Math.max(0, Math.min(1, Number(level) || 0))
+  try { localStorage.setItem('md-volume', String(n)) } catch { /* ignore */ }
+  if (localStorage.getItem('md-mute') === '1' && n > 0) {
+    try { localStorage.setItem('md-mute', '0') } catch { /* ignore */ }
+  }
+  if (master) master.gain.value = soundLevel()
 }
 
 let noiseBuf
@@ -142,8 +159,8 @@ export function playTap() {
 
 export function startCrowd() {
   const ac = context()
-  if (ac.state === 'suspended') ac.resume()
-  if (crowd) return
+  const go = () => {
+    if (crowd || soundLevel() <= 0) return
   const seconds = 2
   const buffer = ac.createBuffer(1, ac.sampleRate * seconds, ac.sampleRate)
   const data = buffer.getChannelData(0)
@@ -165,8 +182,11 @@ export function startCrowd() {
   src.connect(filter)
   filter.connect(gain)
   gain.connect(output())
-  src.start()
-  crowd = { src, gain, filter }
+    src.start()
+    crowd = { src, gain, filter }
+  }
+  if (ac.state === 'suspended') ac.resume().then(go).catch(() => {})
+  else go()
 }
 
 export function cheerCrowd() {
@@ -212,7 +232,7 @@ let menuOn = false
 const PIANO = [261.63, 293.66, 329.63, 392, 440, 523.25, 587.33, 659.25]
 
 export function musicEnabled() {
-  try { return localStorage.getItem('md-music') !== '0' && localStorage.getItem('md-mute') !== '1' } catch { return true }
+  try { return localStorage.getItem('md-music') !== '0' } catch { return true }
 }
 
 export function setMusicEnabled(on) {
@@ -271,7 +291,7 @@ function nextNote() {
 }
 
 export function startMenu() {
-  if (!musicEnabled() || menuOn) return
+  if (!musicEnabled() || soundLevel() <= 0 || menuOn) return
   try { context(); if (ctx.state === 'suspended') ctx.resume() } catch { return }
   menuOn = true
   if (menuGain && ctx) {

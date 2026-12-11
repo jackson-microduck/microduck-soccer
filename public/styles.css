@@ -270,6 +270,7 @@ body.phone #clock, body.phone #club-line, body.phone #roster { font-size: 9px; l
 body.phone .stamina { height: 5px; width: 72px; }
 body.phone #credit { display: none; }
 .side { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 800; }
+.side span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side.away { justify-content: flex-end; }
 .scorebug img { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; background: #ffe1c4; }
 .mid { text-align: center; min-width: 64px; }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CELEBRATION_SECONDS,
+  DRIBBLE,
   GOAL_H,
   GOAL_W,
   SPRINT,
@@ -47,7 +48,7 @@ test('ball locks onto the player who has it and follows a turn', () => {
   ada.yaw = Math.PI / 2
   step(match, 1 / 30)
   assert.equal(match.ball.owner, ada.id)
-  assert.ok(Math.abs(match.ball.x - (ada.x + Math.sin(ada.yaw) * 0.23)) < 0.05)
+  assert.ok(Math.abs(match.ball.x - (ada.x + Math.sin(ada.yaw) * DRIBBLE)) < 0.05)
   assert.ok(match.ball.z > ada.z - 0.05)
 })
 
@@ -384,7 +385,7 @@ test('rating rewards goals and assists, and teams get balanced by rank', () => {
   assert.equal(sideA.length, 5)
 })
 
-test('goals are 1.5x and a walk-in still scores', () => {
+test('goals keep their size and carrying the ball in does not score', () => {
   assert.equal(GOAL_W, 0.71)
   assert.equal(GOAL_H, 0.44)
   const match = duel()
@@ -400,7 +401,8 @@ test('goals are 1.5x and a walk-in still scores', () => {
   match.ball.y = 0.078
   let scored = false
   for (let i = 0; i < 8 && !scored; i++) scored = step(match, 1 / 30).some((e) => e.type === 'goal')
-  assert.equal(scored, true)
+  assert.equal(scored, false)
+  assert.equal(match.ball.owner, ada.id)
 })
 
 test('spin works without the ball', () => {
