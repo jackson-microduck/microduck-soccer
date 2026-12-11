@@ -2366,6 +2366,15 @@ function updateHud(snap) {
     const yours = owner && me && owner.team && owner.team === me.team
     title.textContent = yours ? 'Your ball' : owner ? 'Their ball' : 'Get ready'
     banner.append(title)
+  } else if (me && me.wait > 0) {
+    banner.classList.remove('hidden')
+    if (!banner.querySelector('[data-wait]')) {
+      banner.replaceChildren()
+      const title = document.createElement('b')
+      title.dataset.wait = '1'
+      title.textContent = 'Wait'
+      banner.append(title)
+    }
   } else banner.classList.add('hidden')
   buildPad()
   paintPower()
@@ -2524,21 +2533,29 @@ function buildPad() {
   }
 }
 
+function kickoffFrozen() {
+  if (state.screen !== 'match' || state.snap?.phase !== 'play') return false
+  const me = state.snap.players?.find((p) => p.id === String(state.me?.id))
+  return !!(me && me.wait > 0)
+}
+
 function currentStick() {
   const yaw = state.screen === 'match' && world ? world.aimYaw : (camYaw || 0)
   let forward = 0
   let strafe = 0
-  if (keys.has('KeyW') || keys.has('ArrowUp')) forward += 1
-  if (keys.has('KeyS') || keys.has('ArrowDown')) forward -= 1
-  if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1
-  if (joy.active) {
-    forward += -joy.y
-    strafe += joy.x
-  } else {
-    const pad = readPad()
-    forward += -pad.y
-    strafe += pad.x
+  if (!kickoffFrozen()) {
+    if (keys.has('KeyW') || keys.has('ArrowUp')) forward += 1
+    if (keys.has('KeyS') || keys.has('ArrowDown')) forward -= 1
+    if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) strafe -= 1
+    if (joy.active) {
+      forward += -joy.y
+      strafe += joy.x
+    } else {
+      const pad = readPad()
+      forward += -pad.y
+      strafe += pad.x
+    }
   }
   const move = cameraMove(yaw, forward, strafe)
   const spot = state.screen === 'match' && world ? world.crosshairPoint() : null
@@ -2547,7 +2564,7 @@ function currentStick() {
     mz: move.mz,
     aim: yaw,
     ...(spot ? { aimX: spot.x, aimZ: spot.z } : {}),
-    sprint: input.sprint || keys.has('ShiftLeft') || keys.has('ShiftRight') || (state.scheme === 'phone' && !!joy.sprint),
+    sprint: kickoffFrozen() ? false : input.sprint || keys.has('ShiftLeft') || keys.has('ShiftRight') || (state.scheme === 'phone' && !!joy.sprint),
     kick: input.kick,
     pass: input.pass,
     slide: input.slide,
@@ -2761,7 +2778,7 @@ function setupInput() {
     if ((e.code === 'KeyK' || e.code === 'Space') && goalieCharging()) lockPowerKick()
     else if ((e.code === 'KeyK' || e.code === 'Space') && !startCharge(0)) { input.kick += 1; playKick() }
     if (e.code === 'KeyJ') input.pass += 1
-    if (e.code === 'KeyC' || e.code === 'KeyE') input.slide += 1
+    if ((e.code === 'KeyC' || e.code === 'KeyE') && !kickoffFrozen()) input.slide += 1
     if (e.code === 'KeyP') input.spin += 1
     if (e.code === 'KeyR') world?.setBehind(true)
     if (e.code === 'KeyG') input.dive += 1
@@ -2842,7 +2859,7 @@ function setupInput() {
     hideStick()
   }
   const onRightLook = (e) => {
-    if (state.scheme !== 'phone' || state.screen !== 'match') return
+    if (state.scheme !== 'phone' || state.screen !== 'match' || kickoffFrozen()) return
     if (e.pointerType === 'mouse') return
     const box = matchEl.getBoundingClientRect()
     if (e.clientX - box.left < box.width * 0.5) return
@@ -2856,7 +2873,7 @@ function setupInput() {
     world?.setLookDrag(true)
   }
   const onLookMove = (e) => {
-    if (!look.drag || e.pointerId !== look.id) return
+    if (!look.drag || e.pointerId !== look.id || kickoffFrozen()) return
     world?.addAim(-(e.clientX - look.x) * 0.005)
     look.x = e.clientX
   }
@@ -2876,7 +2893,7 @@ function setupInput() {
   window.addEventListener('pointerup', onThumbEnd)
   window.addEventListener('pointercancel', onThumbEnd)
   matchEl.addEventListener('mousemove', (e) => {
-    if (state.screen !== 'match') return
+    if (state.screen !== 'match' || kickoffFrozen()) return
     if (!e.movementX || charge) return
     world?.addAim(-e.movementX * 0.004)
   })
@@ -2884,7 +2901,7 @@ function setupInput() {
     if (state.screen === 'match') e.preventDefault()
   })
   matchEl.addEventListener('mousedown', (e) => {
-    if (state.screen !== 'match' || state.scheme === 'phone') return
+    if (state.screen !== 'match' || state.scheme === 'phone' || kickoffFrozen()) return
     if (e.target.closest && e.target.closest('button, input, #quick-chat, #help')) return
     const has = state.snap?.ball?.owner === String(state.me?.id)
     if (e.button === 0) {

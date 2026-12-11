@@ -405,6 +405,40 @@ test('goals keep their size and carrying the ball in does not score', () => {
   assert.equal(match.ball.owner, ada.id)
 })
 
+test('kickoff lets the ball holder move and freezes everyone else for one second', () => {
+  const match = createMatch({
+    mode: '2v2',
+    minutes: 3,
+    players: players(4).map((p, i) => ({ ...p, team: i < 2 ? 'A' : 'B' })),
+  })
+  match.phase = 'play'
+  const holder = match.players.find((p) => p.id === match.ball.owner)
+  const other = match.players.find((p) => p.id !== holder.id)
+  const holderZ = holder.z
+  const otherZ = other.z
+  const otherYaw = other.yaw
+  holder.cmd = { mx: 0, mz: 1, sprint: true }
+  other.cmd = { mx: 0, mz: 1, sprint: true }
+  other.pressed.slide = true
+  step(match, 1 / 30)
+  assert.notEqual(holder.z, holderZ)
+  assert.equal(other.z, otherZ)
+  assert.equal(other.yaw, otherYaw)
+  assert.equal(other.slideT, 0)
+  for (let i = 0; i < 20; i++) step(match, 1 / 30)
+  assert.equal(other.z, otherZ)
+  assert.equal(other.yaw, otherYaw)
+  assert.ok(other.wait > 0)
+  for (let i = 0; i < 20; i++) step(match, 1 / 30)
+  assert.equal(other.wait, 0)
+  const released = other.z
+  other.yaw = 0.2
+  other.cmd = { mx: 1, mz: 0, sprint: false }
+  step(match, 1 / 30)
+  assert.notEqual(other.z, released)
+  assert.notEqual(other.yaw, 0.2)
+})
+
 test('spin works without the ball', () => {
   const match = duel()
   match.phase = 'play'

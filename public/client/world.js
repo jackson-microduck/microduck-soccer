@@ -1029,7 +1029,8 @@ export async function createWorld(canvas) {
           pred.cmd.mz = stick.mz
           pred.cmd.sprint = !!stick.sprint
           if (Number.isFinite(stick.sens)) pred.cmd.sens = stick.sens
-          if (stick.spinHold && snap.ball.owner !== meId) pred.yaw += dt * 7
+          pred.wait = me.wait || 0
+          if (stick.spinHold && snap.ball.owner !== meId && !(me.wait > 0)) pred.yaw += dt * 7
         }
         pred.team = me.team
         if (snap.phase === 'countdown' || snap.phase === 'fulltime') {

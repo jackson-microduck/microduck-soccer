@@ -309,7 +309,7 @@ function placeKickoff(match, team) {
       p.sprinting = false
       p.cmd = blankCommand()
       p.pressed = {}
-      p.wait = side === team ? 0 : 1.5
+      p.wait = 1
     })
   }
   const kickers = match.players.filter((p) => p.team === team && !p.goalie)
@@ -317,6 +317,7 @@ function placeKickoff(match, team) {
   const turn = match.kickIndex[team] || 0
   const kicker = kickers[turn % Math.max(1, kickers.length)] || match.players.find((p) => p.team === team)
   match.kickIndex[team] = turn + 1
+  if (kicker) kicker.wait = 0
   const ball = match.ball
   ball.owner = kicker.id
   ball.vx = ball.vy = ball.vz = 0
@@ -467,6 +468,7 @@ function handleButtons(match, p) {
     }
     return
   }
+  if (p.wait > 0) return
   if (p.slideT > 0 || p.diving > 0) return
   if (p.pressed.spin && p.spinCd <= 0 && p.spinning <= 0) {
     const free = !hasBall(match, p)
@@ -1132,6 +1134,7 @@ export function snapshot(match, lite = false) {
       animT: r(p.animT),
       stamina: r(p.stamina),
       stun: p.stun > 0,
+      wait: r(p.wait || 0),
     }
     if (!lite) {
       row.name = p.name
